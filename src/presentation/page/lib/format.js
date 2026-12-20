@@ -2,7 +2,8 @@
 // Data is shown as it is in the file (FR-18); only the interface's own
 // numbers follow the interface language.
 
-const DELIMITERS = new Map([
+/** The delimiters with a name, by name in the translation files. */
+export const DELIMITERS = new Map([
   [",", "comma"],
   [";", "semicolon"],
   ["\t", "tab"],

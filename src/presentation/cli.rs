@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use super::i18n::Strings;
 use super::shortcuts::SHORTCUTS;
 use crate::domain::detect::{Overrides, looks_binary};
-use crate::domain::dialect::Encoding;
+use crate::domain::dialect::{Encoding, is_delimiter};
 
 /// What a run of `csview` was asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,7 +182,7 @@ fn parse_delimiter(value: &str) -> Option<u8> {
         return Some(b'\t');
     }
     match value.as_bytes() {
-        &[byte] if byte.is_ascii() && !matches!(byte, b'"' | b'\r' | b'\n') => Some(byte),
+        &[byte] if is_delimiter(byte) => Some(byte),
         _ => None,
     }
 }

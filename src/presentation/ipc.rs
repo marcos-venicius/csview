@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::choices::TypeChoice;
 use super::filters::FilterRequest;
+use crate::application::options::FileOptions;
 use crate::application::settings::{Language, Theme};
 use crate::application::tabs::Scope;
 
@@ -116,6 +117,16 @@ pub enum Message {
         /// The theme chosen, if that is what changed.
         #[serde(default)]
         theme: Option<Theme>,
+        /// How to read every file, if that is what changed.
+        #[serde(default)]
+        files: Option<FileOptions>,
+    },
+    /// Read tab `tab`'s file again, as `options` says from now on.
+    Reopen {
+        /// The tab's id.
+        tab: u64,
+        /// How to read it.
+        options: FileOptions,
     },
 }
 
@@ -128,6 +139,7 @@ pub fn decode(body: &str) -> Option<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::options::EncodingChoice;
 
     #[test]
     fn decodes_each_message() {
@@ -185,6 +197,32 @@ mod tests {
             })
         );
         assert_eq!(decode(r#"{"type":"filter","tab":2}"#), None);
+    }
+
+    #[test]
+    fn decodes_reopening() {
+        assert_eq!(
+            decode(r#"{"type":"reopen","tab":3,"options":{"delimiter":";"}}"#),
+            Some(Message::Reopen {
+                tab: 3,
+                options: FileOptions {
+                    delimiter: Some(';'),
+                    ..FileOptions::default()
+                },
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"reopen","tab":3,"options":{}}"#),
+            Some(Message::Reopen {
+                tab: 3,
+                options: FileOptions::default(),
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"reopen","tab":3,"options":{"delimiter":";;"}}"#),
+            None
+        );
+        assert_eq!(decode(r#"{"type":"reopen","tab":3}"#), None);
     }
 
     #[test]
@@ -259,15 +297,33 @@ mod tests {
             decode(r#"{"type":"settings","language":"pt-BR"}"#),
             Some(Message::Settings {
                 language: Some(Language::PtBr),
-                theme: None
+                theme: None,
+                files: None,
             })
         );
         assert_eq!(
             decode(r#"{"type":"settings","theme":"sereno-light"}"#),
             Some(Message::Settings {
                 language: None,
-                theme: Some(Theme::SerenoLight)
+                theme: Some(Theme::SerenoLight),
+                files: None,
             })
+        );
+        assert_eq!(
+            decode(r#"{"type":"settings","files":{"header":false,"encoding":"utf-8"}}"#),
+            Some(Message::Settings {
+                language: None,
+                theme: None,
+                files: Some(FileOptions {
+                    header: Some(false),
+                    delimiter: None,
+                    encoding: Some(EncodingChoice::Utf8),
+                }),
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"settings","files":{"encoding":"ascii"}}"#),
+            None
         );
         assert_eq!(decode(r#"{"type":"settings","theme":"neon"}"#), None);
         assert_eq!(decode(r#"{"type":"settings","language":"fr-FR"}"#), None);

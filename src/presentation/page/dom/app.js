@@ -7,6 +7,7 @@ import { translator } from "../lib/i18n.js";
 import { matches, tooltip } from "../lib/keys.js";
 import { cycle } from "../lib/tabs.js";
 import { ColumnMenu } from "./columnmenu.js";
+import { FileOptionsPanel } from "./fileoptions.js";
 import { Grid } from "./grid.js";
 import { HelpScreen } from "./help.js";
 import { RecentList } from "./recent.js";
@@ -31,6 +32,7 @@ const settings = new SettingsScreen(send);
 const help = new HelpScreen();
 const recent = new RecentList(t, send);
 const menu = new ColumnMenu(t, (value) => grid.count(value), send);
+const fileOptions = new FileOptionsPanel(send);
 help.draw(t, shortcutList);
 grid.openMenu = (column, header) => {
   settings.hide();
@@ -53,14 +55,22 @@ const actions = {
       send({ type: "filter", tab: shown, filters: [] });
     }
   },
+  file_options: () => {
+    if (grid.doc) {
+      menu.hide();
+      fileOptions.openFor(shown, strip.list[strip.active]?.name ?? "", grid.doc.options);
+    }
+  },
   settings: () => {
     help.hide();
     menu.hide();
+    fileOptions.hide();
     settings.toggle();
   },
   help: () => {
     settings.hide();
     menu.hide();
+    fileOptions.hide();
     help.toggle();
   },
 };
@@ -73,12 +83,13 @@ function showStart() {
   document.getElementById("grid").hidden = true;
   document.getElementById("editbar").hidden = true;
   document.getElementById("start").hidden = false;
-  for (const span of document.querySelectorAll("#status span")) {
-    span.textContent = "";
+  for (const part of document.querySelectorAll("#status span, #status .status-button")) {
+    part.textContent = "";
   }
   document.getElementById("status").classList.remove("working");
   document.getElementById("status-text").textContent = t("status.no_file");
   document.getElementById("clear-filters").disabled = true;
+  document.getElementById("file-options-button").disabled = true;
 }
 
 function translate() {
@@ -119,7 +130,7 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("keydown", (event) => {
   for (const [action, run] of Object.entries(actions)) {
-    if ((settings.open || help.open || menu.open) && !overModal.has(action)) {
+    if ((settings.open || help.open || menu.open || fileOptions.open) && !overModal.has(action)) {
       continue;
     }
     if ((shortcuts[action] ?? []).some((combo) => matches(event, combo))) {
@@ -142,6 +153,7 @@ window.csview = {
    */
   show(tab) {
     menu.hide();
+    fileOptions.hide();
     shown = tab.id;
     grid.reset(tab.id, tab.view);
     if (tab.file) {
@@ -155,6 +167,7 @@ window.csview = {
     if (tab === shown) {
       grid.setDocument(doc);
       document.getElementById("clear-filters").disabled = doc.filters.length === 0;
+      document.getElementById("file-options-button").disabled = false;
     }
   },
   /** The count of a column's values, for its menu (presentation/view.rs). */
@@ -190,6 +203,7 @@ window.csview = {
   /** The language changed: its tag and every text in it. */
   language(tag, texts) {
     menu.hide();
+    fileOptions.hide();
     current = translator(texts);
     document.documentElement.lang = tag;
     grid.count = numberFormat(tag);
@@ -211,6 +225,10 @@ window.csview = {
     );
   },
 };
+
+for (const button of document.querySelectorAll(".status-button")) {
+  button.addEventListener("click", () => actions.file_options());
+}
 
 translate();
 send({ type: "ready" });

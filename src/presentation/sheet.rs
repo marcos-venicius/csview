@@ -13,6 +13,7 @@ use super::view::{self, Description};
 use crate::application::counting::{CountProgress, CountRequest, Counting};
 use crate::application::document::{ColumnProfile, Document, Progress};
 use crate::application::filtering::{FilterProgress, Filtering};
+use crate::application::options::FileOptions;
 use crate::application::settings::Language;
 use crate::application::tabs::Tabs;
 use crate::domain::filter::Matcher;
@@ -30,6 +31,8 @@ pub struct Sheet {
     path: PathBuf,
     /// The document read from it.
     pub document: Document,
+    /// How the user chose to read it.
+    options: FileOptions,
     /// Where the user was, as the page last said.
     pub view: Option<View>,
     /// What the page was last told, if it is up to date.
@@ -71,12 +74,14 @@ pub struct Rows {
 }
 
 impl Sheet {
-    /// A sheet for `document`, read from `path`.
+    /// A sheet for `document`, read from `path` as the user chose in
+    /// `options`.
     #[must_use]
-    pub fn new(path: PathBuf, document: Document) -> Self {
+    pub fn new(path: PathBuf, document: Document, options: FileOptions) -> Self {
         Self {
             path,
             document,
+            options,
             view: None,
             sent: None,
             filter: None,
@@ -138,6 +143,7 @@ impl Sheet {
             choices: &self.choices,
             filter: sent.filter.as_ref(),
             filters: &self.filters,
+            options: self.options,
             generation: sent.generation,
         }))
     }
@@ -356,7 +362,7 @@ mod tests {
 
     fn sheet(path: &str, bytes: &[u8]) -> Sheet {
         let document = Document::open(Arc::new(bytes.to_vec()), &Overrides::default()).unwrap();
-        Sheet::new(PathBuf::from(path), document)
+        Sheet::new(PathBuf::from(path), document, FileOptions::default())
     }
 
     /// Waits for indexing and the type scan to finish, well under

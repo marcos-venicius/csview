@@ -155,5 +155,22 @@
   "condition.text.ends-with": "O texto termina com",
   "condition.empty": "Está vazia",
   "condition.not-empty": "Não está vazia",
-  "condition.regex": "Corresponde à expressão regular"
+  "condition.regex": "Corresponde à expressão regular",
+  "action.file_options": "Opções do arquivo",
+  "options.title": "Como ler este arquivo",
+  "options.close": "Fechar",
+  "options.header": "Primeira linha é cabeçalho",
+  "options.auto": "Automático",
+  "options.header.yes": "Sim",
+  "options.header.no": "Não",
+  "options.delimiter": "Delimitador",
+  "options.other_option": "Outro…",
+  "options.other": "Outro caractere",
+  "options.encoding": "Codificação",
+  "options.encoding.windows-1252": "Windows-1252 (Latin-1)",
+  "options.note": "Reabrir descarta os filtros e os tipos escolhidos.",
+  "options.cancel": "Cancelar",
+  "options.reopen": "Reabrir",
+  "settings.files": "Leitura dos arquivos",
+  "settings.files_note": "Valem para os arquivos abertos daqui em diante. Cada arquivo pode ter as suas em Opções do arquivo."
 }

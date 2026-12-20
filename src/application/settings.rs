@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::options::FileOptions;
+
 /// A language the interface is translated into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Language {
@@ -96,6 +98,10 @@ pub struct Settings {
     pub language: Option<Language>,
     /// The colour theme.
     pub theme: Theme,
+    /// How to read every file, unless the command line or the file's own
+    /// choice says otherwise.
+    #[serde(skip_serializing_if = "FileOptions::is_empty")]
+    pub files: FileOptions,
 }
 
 impl Settings {
@@ -106,12 +112,18 @@ impl Settings {
     }
 
     /// These settings with what the user just chose: a language, a theme,
-    /// or both. A language once chosen stays chosen.
+    /// how to read files, or several. A language once chosen stays chosen.
     #[must_use]
-    pub fn with(self, language: Option<Language>, theme: Option<Theme>) -> Self {
+    pub fn with(
+        self,
+        language: Option<Language>,
+        theme: Option<Theme>,
+        files: Option<FileOptions>,
+    ) -> Self {
         Self {
             language: language.or(self.language),
             theme: theme.unwrap_or(self.theme),
+            files: files.unwrap_or(self.files),
         }
     }
 }
@@ -120,33 +132,66 @@ impl Settings {
 mod tests {
     use super::*;
 
+    const SEMICOLON: FileOptions = FileOptions {
+        header: None,
+        delimiter: Some(';'),
+        encoding: None,
+    };
+
     #[test]
     fn a_choice_changes_only_what_it_names() {
         let start = Settings::default();
-        let pt = start.with(Some(Language::PtBr), None);
+        let pt = start.with(Some(Language::PtBr), None, None);
         assert_eq!(
             pt,
             Settings {
                 language: Some(Language::PtBr),
-                theme: Theme::System
+                ..Settings::default()
             }
         );
-        let dark = pt.with(None, Some(Theme::SerenoDark));
+        let dark = pt.with(None, Some(Theme::SerenoDark), None);
         assert_eq!(
             dark,
             Settings {
                 language: Some(Language::PtBr),
-                theme: Theme::SerenoDark
+                theme: Theme::SerenoDark,
+                files: FileOptions::default(),
             }
         );
-        assert_eq!(dark.with(None, None), dark);
+        assert_eq!(dark.with(None, None, None), dark);
+        let semicolon = dark.with(None, None, Some(SEMICOLON));
         assert_eq!(
-            dark.with(Some(Language::EnUs), Some(Theme::SerenoLight)),
+            semicolon,
+            Settings {
+                files: SEMICOLON,
+                ..dark
+            }
+        );
+        assert_eq!(
+            semicolon.with(
+                Some(Language::EnUs),
+                Some(Theme::SerenoLight),
+                Some(FileOptions::default())
+            ),
             Settings {
                 language: Some(Language::EnUs),
-                theme: Theme::SerenoLight
+                theme: Theme::SerenoLight,
+                files: FileOptions::default(),
             }
         );
+    }
+
+    #[test]
+    fn written_with_how_to_read_files_only_when_chosen() {
+        let plain = Settings::default();
+        assert_eq!(toml::to_string(&plain).unwrap(), "theme = \"system\"\n");
+        let chosen = Settings {
+            files: SEMICOLON,
+            ..plain
+        };
+        let text = toml::to_string(&chosen).unwrap();
+        assert_eq!(text, "theme = \"system\"\n\n[files]\ndelimiter = \";\"\n");
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap(), chosen);
     }
 
     fn environment(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
@@ -246,7 +291,8 @@ mod tests {
             settings,
             Settings {
                 language: Some(Language::PtBr),
-                theme: Theme::SerenoDark
+                theme: Theme::SerenoDark,
+                ..Settings::default()
             }
         );
         let settings: Settings = toml::from_str("theme = \"sereno-light\"\n").unwrap();
@@ -260,6 +306,7 @@ mod tests {
         let text = toml::to_string(&Settings {
             language: Some(Language::EnUs),
             theme: Theme::System,
+            ..Settings::default()
         })
         .unwrap();
         assert_eq!(text, "language = \"en-US\"\ntheme = \"system\"\n");

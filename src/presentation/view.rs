@@ -10,6 +10,7 @@ use super::filters::FilterRequest;
 use crate::application::counting::CountProgress;
 use crate::application::document::{ColumnProfile, Progress};
 use crate::application::filtering::FilterProgress;
+use crate::application::options::FileOptions;
 use crate::application::recent::Recent;
 use crate::application::settings::{Language, Settings};
 use crate::domain::columns::{column_letters, column_titles};
@@ -36,6 +37,8 @@ pub struct Description<'a> {
     pub filter: Option<&'a FilterProgress>,
     /// The filters, as the page sent them.
     pub filters: &'a [FilterRequest],
+    /// How the user chose to read the file.
+    pub options: FileOptions,
     /// Which change of filter this is.
     pub generation: u64,
 }
@@ -61,6 +64,7 @@ pub fn document(description: &Description<'_>) -> Value {
         choices,
         filter,
         filters,
+        options,
         generation,
     } = *description;
     let titles = column_titles(header, progress.columns);
@@ -94,6 +98,8 @@ pub fn document(description: &Description<'_>) -> Value {
         ),
         "delimiter": char::from(dialect.delimiter).to_string(),
         "encoding": encoding_name(dialect.encoding),
+        "header": dialect.has_header,
+        "options": options,
         "raggedRows": progress.ragged_rows,
         "filter": filter.map(|filter| json!({
             "rows": filter.found,
@@ -180,6 +186,7 @@ pub fn settings(settings: Settings, system: Language) -> Value {
         "language": settings.language_or(system).tag(),
         "chosen": settings.language.is_some(),
         "theme": settings.theme,
+        "files": settings.files,
     })
 }
 
@@ -240,6 +247,7 @@ mod tests {
             choices: NO_CHOICES,
             filter: None,
             filters: &[],
+            options: FileOptions::default(),
             generation: 0,
         }
     }
@@ -277,6 +285,8 @@ mod tests {
                 "profilePercent": 10,
                 "delimiter": ";",
                 "encoding": "utf-8-bom",
+                "header": true,
+                "options": {},
                 "raggedRows": 2,
                 "filter": null,
                 "filters": [],
@@ -483,6 +493,28 @@ mod tests {
     }
 
     #[test]
+    fn how_the_file_is_read() {
+        let progress = progress(1000, true);
+        let value = document(&Description {
+            dialect: Dialect {
+                has_header: false,
+                ..DIALECT
+            },
+            options: FileOptions {
+                header: Some(false),
+                delimiter: Some(';'),
+                encoding: None,
+            },
+            ..plain(&progress)
+        });
+        assert_eq!(value["header"], false);
+        assert_eq!(
+            value["options"],
+            json!({ "header": false, "delimiter": ";" })
+        );
+    }
+
+    #[test]
     fn a_tab_is_sent_as_a_tab() {
         let tab = Dialect {
             delimiter: b'\t',
@@ -503,15 +535,23 @@ mod tests {
 
         assert_eq!(
             settings(Settings::default(), Language::PtBr),
-            json!({ "language": "pt-BR", "chosen": false, "theme": "system" })
+            json!({ "language": "pt-BR", "chosen": false, "theme": "system", "files": {} })
         );
         let chosen = Settings {
             language: Some(Language::EnUs),
             theme: Theme::SerenoDark,
+            files: FileOptions {
+                header: Some(false),
+                delimiter: Some('\t'),
+                encoding: None,
+            },
         };
         assert_eq!(
             settings(chosen, Language::PtBr),
-            json!({ "language": "en-US", "chosen": true, "theme": "sereno-dark" })
+            json!({
+                "language": "en-US", "chosen": true, "theme": "sereno-dark",
+                "files": { "header": false, "delimiter": "\t" },
+            })
         );
     }
 
@@ -521,10 +561,12 @@ mod tests {
             Recent {
                 path: "/data/sales.csv".into(),
                 opened: 20,
+                options: FileOptions::default(),
             },
             Recent {
                 path: "/data/locked.csv".into(),
                 opened: 10,
+                options: FileOptions::default(),
             },
         ];
         let size = |path: &Path| (path == Path::new("/data/sales.csv")).then_some(1234);

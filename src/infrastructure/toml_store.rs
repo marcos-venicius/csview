@@ -74,6 +74,7 @@ mod tests {
         let settings = Settings {
             language: Some(Language::PtBr),
             theme: Theme::SerenoLight,
+            ..Settings::default()
         };
         store.save(&settings)?;
         assert_eq!(

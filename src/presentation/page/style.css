@@ -1234,3 +1234,87 @@ body[data-dragging] #grid::after {
 .secondary:hover {
   background: var(--panel);
 }
+
+/* How to read a file: the same form in the settings and in the file's own
+   panel. */
+.file-options {
+  clear: both;
+  display: grid;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+.option-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px;
+  align-items: center;
+  gap: 12px;
+}
+
+.option-field {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.option-other {
+  justify-self: end;
+  width: 200px;
+}
+
+.option-other[hidden] {
+  display: none;
+}
+
+.dialog.narrow {
+  width: min(460px, calc(100vw - 32px));
+}
+
+#file-options-body {
+  padding: 14px 20px 6px;
+}
+
+#file-options-file {
+  margin: 0 0 12px;
+  overflow: hidden;
+  color: var(--dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog .buttons {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.dialog footer .primary,
+.dialog footer .secondary {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+/* The delimiter and the encoding open the file options. */
+.status-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.status-button:hover {
+  color: var(--fg);
+  text-decoration: underline;
+}
+
+.status-button:empty {
+  display: none;
+}

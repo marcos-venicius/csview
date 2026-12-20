@@ -1,7 +1,8 @@
-// The settings screen's DOM (FR-60): the language and the theme. Every choice
-// goes to Rust at once, which keeps it and applies it
+// The settings screen's DOM (FR-60): the language, the theme and how to read
+// files. Every choice goes to Rust at once, which keeps it and applies it
 // (presentation/window.rs); there is nothing to save here.
 
+import { OptionsForm } from "./fileoptions.js";
 import { Modal } from "./modal.js";
 
 export class SettingsScreen extends Modal {
@@ -14,6 +15,14 @@ export class SettingsScreen extends Modal {
         send({ type: "settings", [name]: value });
       }
     });
+    const files = document.getElementById("settings-files");
+    this.files = new OptionsForm(files, (options) => {
+      if (options) {
+        send({ type: "settings", files: options });
+      }
+    });
+    // The note goes under the choices it is about.
+    files.append(document.getElementById("settings-files-note"));
   }
 
   /** The chosen language, rather than the close button above it. */
@@ -21,9 +30,12 @@ export class SettingsScreen extends Modal {
     return this.element.querySelector("input:checked");
   }
 
-  /** The chosen language and theme, and the buttons, in page order. */
+  /** The chosen language and theme, how to read files, and the buttons, in page order. */
   stops() {
-    return [...this.element.querySelectorAll("input:checked, button")];
+    const controls = this.element.querySelectorAll(
+      "input:checked, select, input[type=text], button",
+    );
+    return [...controls].filter((control) => control.offsetParent !== null);
   }
 
   /** What the settings are (presentation/view.rs, `settings`). */
@@ -35,5 +47,6 @@ export class SettingsScreen extends Modal {
       input.checked = input.value === settings.theme;
     }
     document.getElementById("settings-language-note").hidden = settings.chosen;
+    this.files.draw(settings.files);
   }
 }

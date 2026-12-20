@@ -155,5 +155,22 @@
   "condition.text.ends-with": "Text ends with",
   "condition.empty": "Is empty",
   "condition.not-empty": "Is not empty",
-  "condition.regex": "Matches regular expression"
+  "condition.regex": "Matches regular expression",
+  "action.file_options": "File options",
+  "options.title": "How to read this file",
+  "options.close": "Close",
+  "options.header": "First row is a header",
+  "options.auto": "Automatic",
+  "options.header.yes": "Yes",
+  "options.header.no": "No",
+  "options.delimiter": "Delimiter",
+  "options.other_option": "Other…",
+  "options.other": "Another character",
+  "options.encoding": "Encoding",
+  "options.encoding.windows-1252": "Windows-1252 (Latin-1)",
+  "options.note": "Reopening drops the filters and the chosen types.",
+  "options.cancel": "Cancel",
+  "options.reopen": "Reopen",
+  "settings.files": "Reading files",
+  "settings.files_note": "For files opened from now on. Each file can have its own under File options."
 }

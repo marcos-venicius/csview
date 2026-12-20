@@ -29,6 +29,7 @@ use super::protocol::{self, SCHEME};
 use super::sheet::{self, Sheet, Waiting};
 use super::view;
 use crate::application::document::{Document, OpenError};
+use crate::application::options::FileOptions;
 use crate::application::ports::Store;
 use crate::application::recent;
 use crate::application::settings::{Language, Settings, Theme};
@@ -122,7 +123,7 @@ pub fn run(launch: Launch) -> Result<(), String> {
         window,
         webview,
         strings,
-        overrides: launch.overrides,
+        command_line: FileOptions::from_overrides(launch.overrides),
         pending: launch.files,
         tabs: Tabs::new(),
         waiting: Waiting::default(),
@@ -172,7 +173,8 @@ struct App {
     window: Window,
     webview: WebView,
     strings: Strings,
-    overrides: Overrides,
+    /// How the command line said to read files.
+    command_line: FileOptions,
     /// The files to open once the page is ready.
     pending: Vec<PathBuf>,
     /// The open files, a tab each.
@@ -199,7 +201,12 @@ impl App {
             Message::SelectTab { index } => self.select_tab(index),
             Message::CloseTabs { index, scope } => self.close_tabs(index, scope),
             Message::MoveTab { from, to } => self.move_tab(from, to),
-            Message::Settings { language, theme } => self.change_settings(language, theme),
+            Message::Settings {
+                language,
+                theme,
+                files,
+            } => self.change_settings(language, theme, files),
+            Message::Reopen { tab, options } => self.reopen(tab, options),
             Message::Filter { tab, filters } => self.filter(tab, filters),
             Message::SetType {
                 tab,
@@ -217,9 +224,14 @@ impl App {
 
     /// The user chose a language or a theme: keep it, and apply it at once,
     /// in every tab (FR-61).
-    fn change_settings(&mut self, language: Option<Language>, theme: Option<Theme>) {
+    fn change_settings(
+        &mut self,
+        language: Option<Language>,
+        theme: Option<Theme>,
+        files: Option<FileOptions>,
+    ) {
         let before = self.settings;
-        let after = before.with(language, theme);
+        let after = before.with(language, theme, files);
         if after == before {
             return;
         }
@@ -369,13 +381,15 @@ impl App {
         match self.tabs.opening(|sheet| sheet.holds(&path)) {
             Opening::Forward(index) => Ok(index),
             Opening::Here => {
-                let sheet = self.load(path)?;
+                let chosen = self.chosen_for(&path);
+                let sheet = self.load(path, chosen)?;
                 self.remember_recent(sheet.path());
                 self.tabs.active_mut().content = Some(sheet);
                 Ok(self.tabs.active_index())
             }
             Opening::NewTab => {
-                let sheet = self.load(path)?;
+                let chosen = self.chosen_for(&path);
+                let sheet = self.load(path, chosen)?;
                 self.remember_recent(sheet.path());
                 self.tabs.add(Some(sheet));
                 Ok(self.tabs.active_index())
@@ -383,8 +397,41 @@ impl App {
         }
     }
 
-    /// Reads the file at `path`, or says why it cannot be.
-    fn load(&self, path: PathBuf) -> Result<Sheet, String> {
+    /// How the user chose to read the file at `path`, kept in the recent files.
+    fn chosen_for(&self, path: &Path) -> FileOptions {
+        recent::options(&self.state.load().recent, path)
+    }
+
+    /// Reads tab `tab`'s file again, as `options` says from now on (FR-13 to
+    /// FR-15). Its filters, chosen types and place go: the columns may be
+    /// others. When the file can no longer be read, the tab keeps it as it
+    /// was and the status bar says why.
+    fn reopen(&mut self, tab: u64, options: FileOptions) {
+        let active = self.tabs.active();
+        if active.id() != tab {
+            return;
+        }
+        let Some(sheet) = &active.content else {
+            return;
+        };
+        let path = sheet.path().to_owned();
+        match self.load(path.clone(), options) {
+            Ok(sheet) => {
+                self.tabs.active_mut().content = Some(sheet);
+                let now = now();
+                let mut state = self.state.load();
+                state.recent = recent::reopened(&state.recent, &path, options, now);
+                self.state.save(&state).ok();
+                self.waiting.take();
+                self.show();
+            }
+            Err(message) => self.call("failed", &message),
+        }
+    }
+
+    /// Reads the file at `path`, as `chosen` says, then the command line,
+    /// then the settings, or says why it cannot be.
+    fn load(&self, path: PathBuf, chosen: FileOptions) -> Result<Sheet, String> {
         let name = path.file_name().map_or_else(
             || path.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
@@ -395,19 +442,17 @@ impl App {
                 &[("file", &name), ("reason", &error.to_string())],
             )
         })?;
-        let document = Document::open(Arc::new(file), &self.overrides)
+        let options = chosen.or(self.command_line).or(self.settings.files);
+        let document = Document::open(Arc::new(file), &options.overrides())
             .map_err(|OpenError::Binary| self.strings.fill("status.binary", &[("file", &name)]))?;
-        Ok(Sheet::new(path, document))
+        Ok(Sheet::new(path, document, chosen))
     }
 
     /// Puts `path` first in the recent files. A failure to write it only
     /// costs the list.
     fn remember_recent(&self, path: &Path) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
         let mut state = self.state.load();
-        state.recent = recent::remember(&state.recent, path, now);
+        state.recent = recent::remember(&state.recent, path, now());
         self.state.save(&state).ok();
     }
 
@@ -634,6 +679,13 @@ impl App {
     fn script(&self, script: &str) {
         self.webview.evaluate_script(script).ok();
     }
+}
+
+/// Now, in seconds since the Unix epoch.
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 fn build_webview(

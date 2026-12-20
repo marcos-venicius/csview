@@ -27,6 +27,11 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("page/dom/columnmenu.js"),
     ),
+    (
+        "/dom/fileoptions.js",
+        JS,
+        include_bytes!("page/dom/fileoptions.js"),
+    ),
     ("/dom/grid.js", JS, include_bytes!("page/dom/grid.js")),
     ("/dom/help.js", JS, include_bytes!("page/dom/help.js")),
     ("/dom/modal.js", JS, include_bytes!("page/dom/modal.js")),
@@ -37,6 +42,11 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("page/dom/settings.js"),
     ),
     ("/dom/tabs.js", JS, include_bytes!("page/dom/tabs.js")),
+    (
+        "/lib/fileoptions.js",
+        JS,
+        include_bytes!("page/lib/fileoptions.js"),
+    ),
     (
         "/lib/filtermenu.js",
         JS,

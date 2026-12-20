@@ -48,9 +48,26 @@ pub struct Dialect {
     pub has_header: bool,
 }
 
+/// Whether `byte` can separate fields: any ASCII character but the quote
+/// and the line breaks, which CSV gives other meanings.
+#[must_use]
+pub const fn is_delimiter(byte: u8) -> bool {
+    byte.is_ascii() && !matches!(byte, b'"' | b'\r' | b'\n')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delimiters() {
+        for byte in [b',', b';', b'\t', b'|', b'=', b' ', b'a', 0x7F] {
+            assert!(is_delimiter(byte), "{byte}");
+        }
+        for byte in [b'"', b'\r', b'\n', 0x80, 0xE9] {
+            assert!(!is_delimiter(byte), "{byte}");
+        }
+    }
 
     #[test]
     fn only_a_utf8_bom_is_a_preamble() {

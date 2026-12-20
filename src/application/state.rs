@@ -98,6 +98,7 @@ mod tests {
             recent: vec![Recent {
                 path: "/data/a.csv".into(),
                 opened: 1_766_000_000,
+                options: crate::application::options::FileOptions::default(),
             }],
         };
         let text = toml::to_string(&state).unwrap();
