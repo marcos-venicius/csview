@@ -154,6 +154,20 @@ count as done.
 GUI changes are also checked in the real session, on Wayland (COSMIC), not under
 `GDK_BACKEND=x11`.
 
+## Progress
+
+`progress.csv`, at the root of the repository, lists everything done and everything left
+to do, one feature per row: `milestone`, `item`, `requirements` (FR/NFR ids from
+`REQUIREMENTS.md`), `status` (`done`, `in progress` or `to do`) and `commit`. Always keep
+it in step with the current state:
+
+- A change that finishes, starts or adds a feature updates its rows in the same commit,
+  and a new requirement or milestone gets its rows when it is agreed.
+- A commit cannot hold its own hash, so a row finished in a commit keeps an empty
+  `commit` until the next commit, which fills it in.
+- Write it with a CSV writer (quote fields that hold commas), in English like the rest of
+  the repository.
+
 ## Architecture
 
 Layered, in the spirit of clean architecture / DDD: each layer has one job, dependencies

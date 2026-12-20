@@ -1,0 +1,62 @@
+milestone,item,requirements,status,commit
+M0,"Crate scaffold, pinned toolchain, rustfmt, clippy and Biome configuration","NFR-01, NFR-05",done,b8a8931
+M0,Commit-msg hook with its tests and mutation run,,done,ed47fa5
+M0,"Shell tooling (shfmt, shellcheck) and documentation of the checks",,done,"4dcf42e, e760013"
+M0,"scripts/check.sh: format, lint, tests and mutation runs scoped to the change",,done,"b8a8931, 80885a1, 08b154f"
+M1,Read files through mmap and a sparse row index built in the background,"NFR-06, NFR-07, NFR-08",done,cf8d03b
+M1,Detect the delimiter,FR-13,done,cf8d03b
+M1,"Detect the encoding (UTF-8 with or without BOM, Windows-1252)",FR-14,done,cf8d03b
+M1,Detect the header row,FR-15,done,cf8d03b
+M1,"Full RFC 4180 quoting, including line breaks inside fields",FR-16,done,cf8d03b
+M1,"Rows with a different number of columns, counted and shown",FR-17,done,cf8d03b
+M1,Refuse files that hold binary data,FR-20,done,80e649e
+M1,Large CSV generator and performance measurement,NFR-10,done,5df1a68
+M2,Window with the start screen; detach from the terminal; one window per run,"FR-01, FR-03, FR-10",done,686d32e
+M2,"Command-line flags (--delimiter, --encoding, --no-header, --foreground, --help, --version)",FR-04,done,686d32e
+M2,Virtualized grid with row numbers and fixed headers,"FR-54, NFR-02",done,aa0d307
+M2,Edit bar showing the full content of the active cell (read-only),FR-34,done,aa0d307
+M2,"Status bar: rows, active cell, delimiter, encoding, ragged rows",FR-56,done,aa0d307
+M2,Values shown exactly as written in the file,FR-18,done,aa0d307
+M2,"Embedded fonts, Sereno themes, pt-BR and en-US interface","FR-59, FR-63, FR-64",done,686d32e
+M2,Open files dropped on the window,,done,e1b8943
+M3,"Tabs: open several files, switch, close, drag to reorder, context menu, state kept per tab","FR-02, FR-06, FR-07, FR-08, FR-09, FR-11",done,4f1635c
+M3,"Settings screen: language and theme, applied at once in every tab","FR-60, FR-61, FR-62",done,3d7c008
+M3,Keyboard focus fix for Shift+Tab,,done,3441101
+M3,"Shortcut table feeding --help, tooltips and the F1 help panel",FR-58,done,0db2518
+M3,Recent files on the start screen; window size remembered,"FR-03, FR-62",done,892ff2d
+M4a,"Column types (number, date) worked out over the whole file in the background","FR-18, FR-29",done,1d9bcbf
+M4a,"Columns with fixed options (enums), marked in the header",,done,1d9bcbf
+M4a,Column titles visible in the header,FR-54,done,f39a172
+M4b,"Filter engine in the background, ignoring case and accents by default","FR-21, FR-23, FR-26, NFR-09",done,fd38352
+M4c1,Column menu: filter by values or by condition,FR-22,done,30bc8b7
+M4c1,Filtered columns highlighted; Clear filters button and Ctrl+Shift+L,FR-24,done,30bc8b7
+M4c1,Status bar: 'X of Y rows' and progress while filtering,FR-25,done,30bc8b7
+M4c1,Choose a column's type and format by hand,FR-29,done,30bc8b7
+M4c2,"File options panel: header, delimiter and encoding, reopening the file","FR-13, FR-14, FR-15, FR-56",done,6f94542
+M4c2,Defaults for every file in the settings; each file's choice remembered,FR-60,done,6f94542
+M4d,"Multi-column sort in the background, each column compared by its type","FR-27, FR-29, NFR-09",done,acdb5c8
+M4d,Previous order shown until the new sort is done; progress in the status bar,FR-30,done,acdb5c8
+M4d,Sort entries in the column menu; Alt+Down opens the active column's menu,"FR-22, FR-27",done,acdb5c8
+M4d,"'Sorted by' strip: toggle direction, drag to reorder, remove, clear; marks in the header","FR-27, FR-28",done,acdb5c8
+M5,"Find (Ctrl+F), highlighting matches without hiding rows",FR-31,to do,
+M5,Go to row (Ctrl+G),FR-32,to do,
+M5,Range selection with the mouse and Shift+arrows,FR-43,to do,
+M5,Copy as TSV (Ctrl+C),FR-44,to do,
+M5,Status bar: count and sum of the selection,FR-56,to do,
+M5,"Zoom per tab, remembered between runs",FR-57,to do,
+M6,"Edit cells, in the grid and in the edit bar; options list for enum columns","FR-33, FR-34",to do,
+M6,Rename a column title,FR-35,to do,
+M6,"Insert, delete and duplicate rows, also with a filter active","FR-36, FR-37",to do,
+M6,Undo and redo,FR-45,to do,
+M6,Edited rows stay visible until the filter runs again,FR-46,to do,
+M6,"Read-only mode, also with --readonly","FR-04, FR-47",to do,
+M6,Save and Save as: atomic write keeping the original dialect,"FR-19, FR-48, FR-49, FR-50",to do,
+M6,Unsaved changes indicator and confirmation on close,"FR-12, FR-51",to do,
+M6,Changes on disk while open; reload with Ctrl+R,"FR-52, FR-53",to do,
+M6,"Toolbar save, undo and redo buttons",FR-55,to do,
+M7,"Insert, delete, rename and duplicate columns",FR-38,to do,
+M7,Reorder columns by dragging the header,FR-39,to do,
+M7,Resize columns; double-click fits the content,FR-40,to do,
+M7,Freeze the first row and the first column,FR-41,to do,
+M7,Hide and unhide columns,FR-42,to do,
+M8,"install.sh, .desktop file, MIME association and PNG icons","NFR-04, NFR-04a",to do,
