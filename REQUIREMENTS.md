@@ -65,12 +65,12 @@ They work as in `mark`:
 
 ## 4. Performance and large files
 
-| Metric | Target |
-|---|---|
-| Supported size | up to 5 GB / ~50 million rows |
-| First visible screen | < 300 ms, regardless of size |
-| Scrolling | 60 fps, without freezing during indexing or filtering |
-| Memory | interface + sparse index; the file is never loaded in full |
+| Metric               | Target                                                     |
+| -------------------- | ---------------------------------------------------------- |
+| Supported size       | up to 5 GB / ~50 million rows                              |
+| First visible screen | < 300 ms, regardless of size                               |
+| Scrolling            | 60 fps, without freezing during indexing or filtering      |
+| Memory               | interface + sparse index; the file is never loaded in full |
 
 - **NFR-06** The file is read through **mmap**. Only the part that will appear on screen
   is decoded.
@@ -109,7 +109,7 @@ They work as in `mark`:
   - right-align numbers;
   - enable numeric and date operators in filters;
   - sort numerically or chronologically.
-  Inference accepts both Brazilian and American formats (`1.234,56` and `1,234.56`).
+    Inference accepts both Brazilian and American formats (`1.234,56` and `1,234.56`).
 - **FR-19** **Saving preserves the original dialect**: delimiter, encoding, BOM, line
   endings and quotes only where needed. "Save as" allows changing the delimiter and the
   encoding.
@@ -174,6 +174,7 @@ All the operations below are unavailable in `--readonly` and on files without wr
 permission (FR-47).
 
 **Cells and titles**
+
 - **FR-33** Edit a cell: double-click, press `F2` or `Enter`, or start typing (which
   replaces the content). `Enter` confirms and moves down, `Tab` confirms and moves right,
   `Esc` cancels. `Delete` clears the content of the selected cells.
@@ -182,12 +183,14 @@ permission (FR-47).
 - **FR-35** To edit a title, double-click the header or use "Rename" in the column menu.
 
 **Rows**
+
 - **FR-36** Insert a row above or below, delete the selected rows and duplicate a row:
   from the context menu and through shortcuts.
 - **FR-37** With a filter active, the new row goes right below the selected row and stays
   visible.
 
 **Columns**
+
 - **FR-38** Insert a column to the left or right, delete, rename and duplicate a column.
 - **FR-39** **Reorder columns by dragging the header.** The new order is written to the
   file on save.
@@ -199,6 +202,7 @@ permission (FR-47).
   on save.
 
 **Selection and clipboard**
+
 - **FR-43** Range selection with the mouse and `Shift+arrows`. `Shift+Space` selects the
   row, `Ctrl+Space` selects the column and `Ctrl+A` selects everything. Clicking the row
   number or the column header selects the whole row or column.
@@ -208,6 +212,7 @@ permission (FR-47).
   confirmation above a limit (for example, 1 million cells).
 
 **Behavior**
+
 - **FR-45** **Undo and redo** (`Ctrl+Z` and `Ctrl+Shift+Z`/`Ctrl+Y`) with no limit during
   the session, per tab. They cover all editing operations. Filtering, sorting, width and
   hidden columns are not part of the history.
@@ -256,33 +261,33 @@ permission (FR-47).
 
 ## 12. Shortcuts (Google Sheets style, no Vim shortcuts)
 
-| Shortcut | Action |
-|---|---|
-| Arrows | Move the active cell |
-| `Ctrl` + arrows | Go to the edge of the data |
-| `Shift` + arrows | Extend the selection |
-| `PgUp` / `PgDn` | One screen up/down |
-| `Ctrl+Home` / `Ctrl+End` | First / last cell |
-| `Tab` / `Shift+Tab` | Right / left |
-| `Enter` / `F2` | Edit the cell; while editing, confirm |
-| `Esc` | Cancel editing |
-| `Delete` | Clear the content of the selection |
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
-| `Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y` | Undo / redo |
-| `Shift+Space` / `Ctrl+Space` / `Ctrl+A` | Select row / column / all |
-| `Ctrl+Alt+=` | Insert row (or column, if a column is selected) |
-| `Ctrl+Alt+-` | Delete selected rows (or columns) |
-| `Alt+↓` | Open the column menu (filter and sort) |
-| `Ctrl+F` | Find |
-| `Ctrl+G` | Go to row |
-| `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
-| `Ctrl+O` | Open file |
-| `Ctrl+R` | Reload from disk |
-| `Ctrl+T` / `Ctrl+W` | New tab / close tab |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
-| `Ctrl +` / `Ctrl -` / `Ctrl 0` | Zoom |
-| `Ctrl+,` | Settings |
-| `F1` | Shortcut help |
+| Shortcut                                | Action                                          |
+| --------------------------------------- | ----------------------------------------------- |
+| Arrows                                  | Move the active cell                            |
+| `Ctrl` + arrows                         | Go to the edge of the data                      |
+| `Shift` + arrows                        | Extend the selection                            |
+| `PgUp` / `PgDn`                         | One screen up/down                              |
+| `Ctrl+Home` / `Ctrl+End`                | First / last cell                               |
+| `Tab` / `Shift+Tab`                     | Right / left                                    |
+| `Enter` / `F2`                          | Edit the cell; while editing, confirm           |
+| `Esc`                                   | Cancel editing                                  |
+| `Delete`                                | Clear the content of the selection              |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V`          | Copy / cut / paste                              |
+| `Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y`   | Undo / redo                                     |
+| `Shift+Space` / `Ctrl+Space` / `Ctrl+A` | Select row / column / all                       |
+| `Ctrl+Alt+=`                            | Insert row (or column, if a column is selected) |
+| `Ctrl+Alt+-`                            | Delete selected rows (or columns)               |
+| `Alt+↓`                                 | Open the column menu (filter and sort)          |
+| `Ctrl+F`                                | Find                                            |
+| `Ctrl+G`                                | Go to row                                       |
+| `Ctrl+S` / `Ctrl+Shift+S`               | Save / save as                                  |
+| `Ctrl+O`                                | Open file                                       |
+| `Ctrl+R`                                | Reload from disk                                |
+| `Ctrl+T` / `Ctrl+W`                     | New tab / close tab                             |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab`           | Next / previous tab                             |
+| `Ctrl +` / `Ctrl -` / `Ctrl 0`          | Zoom                                            |
+| `Ctrl+,`                                | Settings                                        |
+| `F1`                                    | Shortcut help                                   |
 
 ## 13. Settings
 

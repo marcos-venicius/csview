@@ -105,10 +105,10 @@ Every language uses its standard formatter, with a strict configuration committe
 repository and pinned tool versions, so the output never changes between machines or
 commits:
 
-| Language | Formatter / linter | Config | Pinned by |
-|---|---|---|---|
-| Rust | `rustfmt`, `clippy` | `rustfmt.toml`, `[lints]` in `Cargo.toml` | `rust-toolchain.toml` |
-| JS, CSS, HTML, JSON | Biome (format + lint) | `biome.json` | exact version in `package.json` + `package-lock.json` |
+| Language            | Formatter / linter    | Config                                    | Pinned by                                             |
+| ------------------- | --------------------- | ----------------------------------------- | ----------------------------------------------------- |
+| Rust                | `rustfmt`, `clippy`   | `rustfmt.toml`, `[lints]` in `Cargo.toml` | `rust-toolchain.toml`                                 |
+| JS, CSS, HTML, JSON | Biome (format + lint) | `biome.json`                              | exact version in `package.json` + `package-lock.json` |
 
 - `clippy` runs with warnings as errors (`-D warnings`).
 - Biome runs with its recommended rules as errors and the formatter enforced.
