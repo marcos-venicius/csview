@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "tap",
+  "tap": {
+    "testFiles": ["src/**/*.test.js"],
+    "nodeArgs": ["--test-reporter=tap"]
+  },
+  "mutate": ["src/presentation/page/lib/**/*.js", "!src/**/*.test.js"],
+  "coverageAnalysis": "perTest",
+  "reporters": ["clear-text", "progress"],
+  "thresholds": { "high": 100, "low": 100, "break": 100 },
+  "tempDirName": ".stryker-tmp"
+}

@@ -87,6 +87,13 @@ A mutant that makes the tests hang until cargo-mutants' timeout (an endless loop
 as caught: the tests never pass with it. `scripts/check.sh` accepts cargo-mutants' exit
 status 3 (timeouts, nothing missed) for that reason.
 
+The GUI glue is the one exception, because it needs a display: `src/main.rs`,
+`src/presentation/window.rs` and the page's DOM code under `src/presentation/page/dom/`.
+They are excluded from mutation (`.cargo/mutants.toml`, `scripts/check.sh`), checked by
+running csview in the real session, and kept thin: any decision that can be made without
+a window or the DOM goes in a tested module (`src/presentation/*.rs`,
+`src/presentation/page/lib/`).
+
 **No surviving mutant in changed code.** A surviving mutant means a missing or weak test:
 strengthen the test, do not delete the mutant. If a mutant is truly equivalent (the
 mutated code behaves identically), exclude it explicitly in the tool's config with a

@@ -1,4 +1,10 @@
 # examples/ holds development tools (the CSV generator and the performance
 # measurement), not shipped code: they are checked by running them and
 # reading their output, as CLAUDE.md describes under "Tests".
-exclude_globs = ["examples/**"]
+#
+# main.rs and presentation/window.rs are the GUI glue: the event loop, the
+# webview, the file chooser and the fork that detaches from the terminal.
+# They need a display and a session, so they are checked by running csview
+# (CLAUDE.md, "Definition of done"), and kept thin so that every decision
+# lives in a tested module.
+exclude_globs = ["examples/**", "src/main.rs", "src/presentation/window.rs"]
