@@ -1,0 +1,319 @@
+# csview — Requirements (v1)
+
+A light, fast desktop CSV viewer and editor, built for very large files. It opens from the
+command line or as an application. Clean, minimalist look in the style of Google Sheets.
+Linux only in this version.
+
+Both the application and the binary are called **`csview`**.
+
+---
+
+## 1. Stack and platform
+
+- **NFR-01** A single Rust binary using **tao + wry** (the same base as `mark`). No bundled
+  browser and no frontend build step: CSS, JS and fonts are compiled into the binary.
+- **NFR-02** The grid is drawn in HTML/CSS and **virtualized** in JS. Rust handles reading,
+  indexing, filtering, sorting and saving, and sends the page only the visible rows (plus
+  a margin).
+- **NFR-03** Target platform: Linux, tested on Wayland (COSMIC). Windows and macOS are out
+  of scope for v1, but no architectural decision should prevent supporting them later.
+- **NFR-04** Distribution: binary + `install.sh`, which installs the binary, the `.desktop`
+  file, the icon and the association with the `text/csv` MIME type (and
+  `text/tab-separated-values`), so the app shows up in the launcher and in "Open with".
+- **NFR-04a** Icon: `assets/csview.svg` (256×256), a white comma on the `mark` blue
+  (`#1f6feb`). It follows the rules of the `mark` icon: flat, no gradient or shadow, just
+  one `<rect>` and one `<path>`, so that ImageMagick can generate the PNG from it. The PNG
+  for the `.desktop` file is generated from the SVG and is also kept in the repository.
+- **NFR-05** Every new dependency needs an explicit reason, as in `mark`.
+
+## 2. Command line
+
+- **FR-01** `csview file.csv` opens a window with the file and frees the terminal right
+  away. The window stays open even if the terminal is closed. Invalid arguments are
+  reported before that, with a non-zero exit code. `--foreground` keeps the process
+  attached to the terminal.
+- **FR-02** `csview a.csv b.csv` opens the files in **tabs** in the same window.
+- **FR-03** `csview` with no arguments opens the start screen: an "Open file" button, a
+  drag-and-drop area and the list of **recent files** (the last 10).
+- **FR-04** Flags:
+  - `--delimiter <c>`: forces the delimiter (`,` `;` `\t` `|` or another character)
+  - `--encoding <utf-8|windows-1252|latin-1>`: forces the encoding
+  - `--no-header`: the first row is data, not a header
+  - `--readonly`: opens without allowing edits
+  - `--foreground`, `--help`, `--version`
+- **FR-05** Reading from stdin (`csview -`) **is out of scope for v1**.
+
+## 3. Tabs
+
+They work as in `mark`:
+
+- **FR-06** A window has several tabs, one per file, in a strip at the top, above the
+  toolbar. `Ctrl+T` (or the `+` after the last tab) opens an empty tab with the start
+  screen.
+- **FR-07** Clicking a tab shows it. The `×`, the middle mouse button or `Ctrl+W` close
+  it. Closing the last tab leaves the window open on the start screen.
+- **FR-08** Tabs can be dragged to reorder them. Right-clicking offers: close, close
+  others, close tabs to the right, close tabs to the left and close all.
+- **FR-09** Opening (through the file picker or by dragging) a file that is already in a
+  tab brings that tab to the front instead of opening a second one.
+- **FR-10** Running `csview` again in the terminal opens its own window.
+- **FR-11** **Unlike `mark`:** each tab keeps its state alive in Rust (index, filters,
+  sorting, pending edits, undo history, scroll position, selection, widths and
+  frozen/hidden columns). Switching tabs does not reread the file.
+- **FR-12** A tab with unsaved changes shows an indicator (`●`). Closing that tab, or the
+  window while it has tabs in that state, asks for confirmation: Save / Discard / Cancel.
+
+## 4. Performance and large files
+
+| Metric | Target |
+|---|---|
+| Supported size | up to 5 GB / ~50 million rows |
+| First visible screen | < 300 ms, regardless of size |
+| Scrolling | 60 fps, without freezing during indexing or filtering |
+| Memory | interface + sparse index; the file is never loaded in full |
+
+- **NFR-06** The file is read through **mmap**. Only the part that will appear on screen
+  is decoded.
+- **NFR-07** The **row index is sparse**, with a checkpoint every N rows. To reach a row,
+  the app jumps to the nearest checkpoint and scans from there.
+- **NFR-08** Indexing runs **in the background, in a single pass from start to end**:
+  since a quoted field can contain a line break, reading cannot start from the middle of
+  the file. While indexing runs:
+  - the first screen appears right away;
+  - the status bar shows "Indexing… 42%";
+  - the scrollbar uses an estimated row count and corrects itself when indexing finishes;
+  - scrolling past the part already indexed waits for indexing to get there, without
+    freezing the interface.
+- **NFR-09** Filtering, sorting, distinct value counts and saving run in the background,
+  with progress and cancellation. Changing the filter or the sort cancels the previous
+  operation.
+- **NFR-10** The project includes a generator of large test CSVs (with quoted fields,
+  line breaks inside fields, accented characters and ragged rows) and measures the
+  targets above.
+
+## 5. CSV format
+
+- **FR-13** **Automatic delimiter detection** among `,` `;` `\t` and `|`. It can be
+  changed manually from the interface, which reopens the file with the new delimiter.
+- **FR-14** **Automatic encoding detection**: UTF-8 (with or without BOM) and
+  Windows-1252/Latin-1. It can be changed manually.
+- **FR-15** **Header detected automatically**, with a "First row is header" option to
+  toggle it. Without a header, columns are named A, B, C… as in Sheets.
+- **FR-16** Full quoting support (RFC 4180): delimiter, doubled quotes and line breaks
+  inside quoted fields. CRLF and LF.
+- **FR-17** **Rows with a different number of columns:** missing cells show as empty and
+  extra ones go into additional untitled columns. A discreet notice in the status bar says
+  how many rows are ragged. Nothing is fixed automatically.
+- **FR-18** **Values are never reformatted for display:** what is in the file is what
+  appears. Inferred types (number, date) are used only to:
+  - right-align numbers;
+  - enable numeric and date operators in filters;
+  - sort numerically or chronologically.
+  Inference accepts both Brazilian and American formats (`1.234,56` and `1,234.56`).
+- **FR-19** **Saving preserves the original dialect**: delimiter, encoding, BOM, line
+  endings and quotes only where needed. "Save as" allows changing the delimiter and the
+  encoding.
+- **FR-20** A binary or non-CSV file is rejected with a clear message, without freezing.
+
+## 6. Filters
+
+- **FR-21** **Every column can be filtered.** Filters on different columns are combined
+  with **AND**. There is no global search as a filter: to search across all columns there
+  is Find (FR-31).
+- **FR-22** The column menu (click the icon in the header or `Alt+↓`) offers:
+  - **Filter by condition:**
+    - text: contains, does not contain, equals, not equal, starts with, ends with, empty,
+      not empty
+    - numbers and dates (when the column is inferred as such): `>` `<` `≥` `≤` `=` `≠` and
+      "between"
+    - regex, as an advanced option
+  - **Filter by values:** the checkbox list of distinct values with their counts, with a
+    search inside the list and "select all/none". The list goes up to **10,000 distinct
+    values**; above that, it shows a notice and suggests filtering by condition.
+- **FR-23** By default, **filters ignore case and accents** ("acao" matches "Ação"). A
+  setting in the menu makes them case- and accent-sensitive.
+- **FR-24** Filtered columns show a highlighted filter icon in the header. There is a
+  "Clear all filters" action.
+- **FR-25** The status bar shows "1,234 of 10,000,000 rows" and the progress while the
+  filter runs. Results appear as they are found.
+- **FR-26** **Filters are view-only**: they never change the file and are not saved.
+
+## 7. Sorting
+
+- **FR-27** **Multi-column sorting.** The sort is a list of criteria (column + direction),
+  applied in priority order: the 1st criterion decides, and where it ties, the 2nd
+  decides, and so on. It works together with filters.
+  - Sorting a column (ascending or descending, from the column menu) **appends that column
+    as the next criterion** in the list.
+  - Sorting again a column that is already in the list only changes its direction,
+    without touching its priority.
+  - The header of each sorted column shows the direction and the priority (`↑1`, `↓2`).
+  - A strip above the grid shows the list ("Sorted by: State ↑ · City ↓"). There you can
+    drag to change the priority, remove a criterion (`×`) and "Clear sort".
+  - "Remove from sort" in the column menu removes only that column from the list.
+- **FR-28** **Sorting is view-only**: it does not rewrite the file and is not saved.
+  "Clear sort" goes back to the file's original order.
+- **FR-29** Each criterion uses the inferred type of its column (FR-18): text (case- and
+  accent-insensitive, using pt-BR collation), number or date. Empty values always go to
+  the end, in either direction. When all criteria tie, the file's original order applies
+  (stable sort).
+- **FR-30** On large files, sorting runs in the background, with progress. Meanwhile, the
+  grid keeps showing the previous order. Changing the list of criteria cancels the sort in
+  progress and starts a new one.
+
+## 8. Search and navigation
+
+- **FR-31** **Find (`Ctrl+F`)**: highlights matches in all columns, without hiding rows.
+  `Enter` and `Shift+Enter` go to the next and previous match. Shows "3 of 128". It also
+  ignores case and accents by default. It respects filtering and sorting.
+- **FR-32** **Go to row (`Ctrl+G`)**: jumps to a row by number.
+
+## 9. Editing
+
+All the operations below are unavailable in `--readonly` and on files without write
+permission (FR-47).
+
+**Cells and titles**
+- **FR-33** Edit a cell: double-click, press `F2` or `Enter`, or start typing (which
+  replaces the content). `Enter` confirms and moves down, `Tab` confirms and moves right,
+  `Esc` cancels. `Delete` clears the content of the selected cells.
+- **FR-34** The **edit bar** at the top shows the full content of the active cell
+  (including line breaks) and also allows editing.
+- **FR-35** To edit a title, double-click the header or use "Rename" in the column menu.
+
+**Rows**
+- **FR-36** Insert a row above or below, delete the selected rows and duplicate a row:
+  from the context menu and through shortcuts.
+- **FR-37** With a filter active, the new row goes right below the selected row and stays
+  visible.
+
+**Columns**
+- **FR-38** Insert a column to the left or right, delete, rename and duplicate a column.
+- **FR-39** **Reorder columns by dragging the header.** The new order is written to the
+  file on save.
+- **FR-40** **Resize the width** by dragging the header border. Double-clicking fits it to
+  the visible content. Width is view-only.
+- **FR-41** **Freeze** the first row (the header, frozen by default) and the first column.
+  View-only.
+- **FR-42** **Hide and unhide columns.** View-only: a hidden column **stays in the file**
+  on save.
+
+**Selection and clipboard**
+- **FR-43** Range selection with the mouse and `Shift+arrows`. `Shift+Space` selects the
+  row, `Ctrl+Space` selects the column and `Ctrl+A` selects everything. Clicking the row
+  number or the column header selects the whole row or column.
+- **FR-44** Copy (`Ctrl+C`) produces **TSV**, which pastes directly into Google Sheets and
+  LibreOffice. Cut (`Ctrl+X`) copies and clears. Paste (`Ctrl+V`) pastes a block of cells
+  starting at the active cell. Copying the whole selection of a huge file asks for
+  confirmation above a limit (for example, 1 million cells).
+
+**Behavior**
+- **FR-45** **Undo and redo** (`Ctrl+Z` and `Ctrl+Shift+Z`/`Ctrl+Y`) with no limit during
+  the session, per tab. They cover all editing operations. Filtering, sorting, width and
+  hidden columns are not part of the history.
+- **FR-46** If an edit makes a row stop matching the filter, it **stays visible until the
+  filter is reapplied**, as in Sheets.
+- **FR-47** A file without write permission opens in read-only mode, with a notice in the
+  status bar.
+
+## 10. Saving and external changes
+
+- **FR-48** **Manual save** (`Ctrl+S`) and **Save as** (`Ctrl+Shift+S`). **There is no
+  auto-save.**
+- **FR-49** Edits live in an in-memory layer on top of the original file, which is never
+  touched before saving.
+- **FR-50** On save, the app writes to a temporary file in the same folder and then swaps
+  it in **atomically** (rename). On large files it shows the progress, and the grid stays
+  usable while saving, but without editing. If saving fails, the original stays intact and
+  the edits remain pending.
+- **FR-51** The window title and the tab show whether there are unsaved changes.
+- **FR-52** If the file changes on disk while it is open:
+  - with no pending edits: a notice with "Reload";
+  - with pending edits: asks whether to reload (losing the edits) or keep the edits (and
+    saving then overwrites).
+- **FR-53** `Ctrl+R` reloads from disk (asking for confirmation if there are pending
+  edits).
+
+## 11. Interface
+
+- **FR-54** Google Sheets-style grid: row numbers on the left, column headers fixed at the
+  top, active cell with a border in the accent color, thin grid lines, no zebra striping.
+  Clean look, no frills.
+- **FR-55** Layout, from top to bottom: tab strip → toolbar (open, save, undo, redo, find,
+  clear filters, settings) → edit bar → grid → status bar.
+- **FR-56** **Status bar:**
+  - total rows ("Indexing…" while counting) and "X of Y" when a filter is active;
+  - row and column of the active cell;
+  - **count and sum** of the selection (sum only when there are numbers);
+  - detected delimiter and encoding (clicking lets you change them);
+  - ragged rows notice and read-only mode notice.
+- **FR-57** **Zoom** with `Ctrl +`, `Ctrl -` and `Ctrl 0`. It adjusts the font size and
+  the row height together, per tab, and the value is remembered between runs.
+- **FR-58** Every button has a shortcut, and its tooltip shows which one. The shortcut
+  list lives in a single place in the code and feeds both `--help` and a help panel
+  (`F1`), as in `mark`.
+- **FR-59** Fonts embedded in the binary, so the app looks the same on any machine.
+
+## 12. Shortcuts (Google Sheets style, no Vim shortcuts)
+
+| Shortcut | Action |
+|---|---|
+| Arrows | Move the active cell |
+| `Ctrl` + arrows | Go to the edge of the data |
+| `Shift` + arrows | Extend the selection |
+| `PgUp` / `PgDn` | One screen up/down |
+| `Ctrl+Home` / `Ctrl+End` | First / last cell |
+| `Tab` / `Shift+Tab` | Right / left |
+| `Enter` / `F2` | Edit the cell; while editing, confirm |
+| `Esc` | Cancel editing |
+| `Delete` | Clear the content of the selection |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
+| `Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y` | Undo / redo |
+| `Shift+Space` / `Ctrl+Space` / `Ctrl+A` | Select row / column / all |
+| `Ctrl+Alt+=` | Insert row (or column, if a column is selected) |
+| `Ctrl+Alt+-` | Delete selected rows (or columns) |
+| `Alt+↓` | Open the column menu (filter and sort) |
+| `Ctrl+F` | Find |
+| `Ctrl+G` | Go to row |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
+| `Ctrl+O` | Open file |
+| `Ctrl+R` | Reload from disk |
+| `Ctrl+T` / `Ctrl+W` | New tab / close tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl +` / `Ctrl -` / `Ctrl 0` | Zoom |
+| `Ctrl+,` | Settings |
+| `F1` | Shortcut help |
+
+## 13. Settings
+
+- **FR-60** A settings screen (`Ctrl+,` or the toolbar button) with only two options:
+  - **Language:** pt-BR / en-US. By default it follows the system locale; if the locale is
+    not recognized, it uses en-US.
+  - **Theme:** Sereno Dark / Sereno Light / System. The default is **System**, which
+    follows system theme changes in real time.
+- **FR-61** Changes take effect immediately, without restarting, in all tabs.
+- **FR-62** Settings are stored in `~/.config/csview/config.toml`. Recent files, zoom and
+  window size are stored in `~/.local/state/csview/`.
+- **FR-63** The Sereno palettes are the same as in Helix and `mark` (CSS variables from
+  `mark/src/assets/style.css`). The accent color (active cell, selection) is each
+  palette's `function` and `sel`.
+- **FR-64** The language changes only the interface text; data is never formatted by
+  locale (FR-18). All interface text comes from one translation file per language, and no
+  text is hardcoded.
+
+## 14. Out of scope for v1
+
+- Formulas, cell formatting and conditional colors
+- Multiple sheets, XLSX and ODS
+- Charts
+- Collaboration
+- Windows and macOS (the architecture must not prevent them)
+- Reading from stdin
+- Auto-save
+- Vim-style shortcuts
+- Global search as a filter (Find covers this use)
+
+## 15. Open items
+
+- [x] Application and binary name: `csview`
+- [x] Icon: the white comma on the `mark` blue, in `assets/csview.svg`

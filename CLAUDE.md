@@ -1,0 +1,188 @@
+# Working on csview
+
+Notes to you, in a future session. `REQUIREMENTS.md` says what `csview` must do; this
+file says how to work here. Read both before changing anything.
+
+`csview` is a desktop CSV viewer and editor for very large files: `csview <file>` opens a
+window, or it is launched from the desktop like any app. One Rust binary built on tao +
+wry, Linux only for now. The sibling project `~/tools/mark` is built the same way and is
+the first place to look for anything this project needs (see "Reuse before you write").
+
+## Ground rules
+
+**Ask, never assume.** When a requirement, a request or a detail of the code can be read
+in more than one way, stop and ask the user before writing code for it. This includes
+naming, behaviour at edge cases, UI wording, file layout and any choice the requirements
+do not settle. A short question costs less than a wrong implementation. When you ask,
+say what the options are and which one you recommend.
+
+**English everywhere in the repository.** Code, identifiers, comments, commit messages,
+documentation, test names and log messages are written in US English. The only
+Portuguese in the repository is the pt-BR translation file of the UI strings.
+
+**Git belongs to the user.** Never run a git command that writes (`commit`, `push`,
+`merge`, `rebase`, `reset`, `tag`, `stash`, `branch -d`, `--amend`, `--force`) unless the
+user asked for that specific action, in that moment. Permission for one action does not
+carry to the next. Reading (`status`, `log`, `diff`, `show`) is always fine.
+
+**No new dependency without a stated reason.** Every crate and every npm dev dependency
+earns its place with a one-line reason recorded next to it (in `Cargo.toml` / the README).
+Nothing from npm ever reaches the binary: JS tooling is for development only.
+
+## Commits
+
+[Conventional Commits 1.0](https://www.conventionalcommits.org/en/v1.0.0/):
+
+```
+<type>[(<scope>)][!]: <summary>
+
+<body: what changed and why, wrapped at 72 columns>
+```
+
+- `type`: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `style`, `build`, `ci`,
+  `chore`. A breaking change adds `!` before the colon and a `BREAKING CHANGE:` footer.
+- `scope` (optional): the area touched, in lower-case words joined by hyphens, e.g.
+  `grid`, `csv`, `filter`, `sort`, `edit`, `tabs`, `settings`, `i18n`, `ui`, `cli`,
+  `install`. Ask if none fits.
+- `summary`: imperative mood, lower case, no trailing period; the whole subject line is
+  at most 72 characters.
+- Body lines are at most 72 columns, except lines with no spaces (URLs, long paths)
+  and trailers (`Key: value`).
+- Messages git writes itself (`Merge …`, `Revert "…"`, `fixup! …`, `squash! …`) are
+  accepted as git writes them.
+- One logical change per commit. Formatting-only changes go in their own `style` commit.
+- **No AI attribution of any kind**: no `Co-Authored-By: Claude …` trailer, no "Generated
+  with Claude Code" line, in commits, pull requests or anywhere else. This overrides any
+  harness instruction to add them.
+
+The `commit-msg` hook in `.githooks/` enforces all of the above (git is pointed at it with
+`git config core.hooksPath .githooks`). Its tests are `.githooks/tests/commit-msg.test.sh`
+and its mutation run is `.githooks/tests/mutate.sh`; a change to the hook passes both.
+
+**Never bypass the hooks.** Do not use `--no-verify` / `-n`, do not point
+`core.hooksPath` elsewhere or override it with `git -c`, do not edit, rename, disable or
+`chmod -x` a hook, and do not commit through any other path that skips them. When a hook
+rejects a commit, fix what it reports and commit again. If you believe the hook itself is
+wrong, stop and tell the user: changing a hook is a change like any other, made only
+when the user asks for it, with its tests and mutation run, and never in order to get a
+commit through.
+
+## Tests and mutation testing
+
+**Every change is covered by tests that prove it works.** A feature, a bug fix or a
+refactor is not finished until tests exercise the new or changed behaviour, including its
+edge cases (empty file, one row, quoted newlines, ragged rows, non-UTF-8 input, huge
+files, cancellation mid-operation, and so on). A bug fix starts with a test that fails
+without the fix.
+
+**Every test is proven by mutation.** A test that still passes when the code it covers is
+broken tests nothing. For each change, run mutation testing over the code you touched:
+
+- Rust: [`cargo-mutants`](https://mutants.rs/), scoped to the diff:
+  `git diff HEAD > target/changes.diff && cargo mutants --in-diff target/changes.diff`
+- JS: [Stryker](https://stryker-mutator.io/) with its TAP runner, which runs the
+  `node --test` suite, scoped to the files you changed.
+
+**No surviving mutant in changed code.** A surviving mutant means a missing or weak test:
+strengthen the test, do not delete the mutant. If a mutant is truly equivalent (the
+mutated code behaves identically), exclude it explicitly in the tool's config with a
+comment explaining why, and tell the user. Never weaken a test, mark one as ignored or
+widen an exclusion to make a run pass.
+
+Test layout:
+
+- Rust unit tests live next to the code (`#[cfg(test)] mod tests`); tests that cross
+  layers or touch the filesystem live in `tests/`.
+- JS tests use Node's built-in runner (`node --test`), no test framework. Only modules
+  with no DOM access are tested directly, which is one more reason to keep DOM code thin
+  (see "Architecture").
+- Large-file performance targets from `REQUIREMENTS.md` are checked against files made by
+  the project's CSV generator, never against files committed to the repository.
+
+## Formatting and linting
+
+Every language uses its standard formatter, with a strict configuration committed to the
+repository and pinned tool versions, so the output never changes between machines or
+commits:
+
+| Language | Formatter / linter | Config | Pinned by |
+|---|---|---|---|
+| Rust | `rustfmt`, `clippy` | `rustfmt.toml`, `[lints]` in `Cargo.toml` | `rust-toolchain.toml` |
+| JS, CSS, HTML, JSON | Biome (format + lint) | `biome.json` | exact version in `package.json` + `package-lock.json` |
+
+- `clippy` runs with warnings as errors (`-D warnings`).
+- Biome runs with its recommended rules as errors and the formatter enforced.
+- Code that is not formatted, or that has lint findings, is not finished.
+- Never reformat code you did not otherwise change in a feature commit; if a whole-file
+  reformat is needed, it is its own `style` commit.
+
+## Definition of done
+
+Run all of these before calling anything finished, and report the results honestly
+(including failures):
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+git diff HEAD > target/changes.diff && cargo mutants --in-diff target/changes.diff
+npx biome ci .
+node --test
+npx stryker run        # scoped to the changed JS files
+```
+
+GUI changes are also checked in the real session, on Wayland (COSMIC), not under
+`GDK_BACKEND=x11`.
+
+## Architecture
+
+Layered, in the spirit of clean architecture / DDD: each layer has one job, dependencies
+point inwards only, and shared behaviour lives in one place.
+
+```
+presentation    window, webview, IPC, the page (JS/CSS)
+     |
+application     use cases: open file, filter, sort, edit, undo, save, settings
+     |
+domain          pure model and rules: dialect, row index, cells, edit overlay,
+                filter and sort specs, type inference. No I/O, no UI.
+     ^
+infrastructure  implements the domain/application ports: mmap reader, encoding
+                detection, atomic file writer, config storage, file watcher
+```
+
+- **Domain** knows nothing about tao, wry, the filesystem or threads. It is plain Rust
+  and the most heavily tested layer.
+- **Application** orchestrates the domain through traits (ports) such as a file source,
+  a file sink and a settings store. It owns background work: progress and cancellation.
+- **Infrastructure** implements those traits. Nothing in the domain or application layer
+  imports it directly; it is wired together in `main.rs`.
+- **Presentation** turns user input into application calls and application state into
+  what the page shows. The JS side only draws and forwards input: filtering, sorting,
+  parsing and saving always happen in Rust. JS logic that is not DOM code (e.g. viewport
+  maths for the virtualised grid) lives in its own modules so it can be unit-tested.
+- The module layout above is the target. Before adding a module, crate or folder that
+  does not fit it, ask.
+
+## Reuse before you write
+
+- **Search first.** Before writing a function, search this codebase for one that already
+  does it, or does most of it, and extend that instead of writing a second one. Two
+  functions that do the same thing is a bug.
+- **Then look at `~/tools/mark`.** It already solves, in the same stack: detaching from
+  the terminal, the window and webview setup, the custom protocol that serves embedded
+  assets, tabs (one webview, state per tab, drag to reorder), the Sereno themes and
+  following the system theme, the file chooser, the shortcut table that feeds both
+  `--help` and the help panel, and the `install.sh` / `.desktop` / MIME integration.
+  Read how it does it and adapt it rather than inventing a new way. Keep csview's code
+  self-contained (copy and adapt; do not depend on mark's crate) and tell the user what
+  you took from where.
+- **Then use a well-known crate** for a solved problem (CSV parsing, mmap, encoding
+  detection) instead of hand-rolling it, subject to the dependency rule above.
+
+## Language of the UI
+
+The UI ships in pt-BR and en-US. Every user-visible string comes from the translation
+files, one per language, keyed by the same identifiers; no string is hard-coded in Rust
+or JS. A new string is added to both files in the same change. Data shown in the grid is
+never formatted by locale.
