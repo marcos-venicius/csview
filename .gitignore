@@ -1,0 +1,6 @@
+/target/
+/node_modules/
+/mutants.out/
+/mutants.out.old/
+/.stryker-tmp/
+/reports/

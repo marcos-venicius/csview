@@ -1,0 +1,6 @@
+# Pins the compiler, rustfmt and clippy, so formatting and lints cannot change
+# between machines or commits.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

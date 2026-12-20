@@ -1,0 +1,3 @@
+# Every optional check on: the shell scripts are few and short.
+enable=all
+external-sources=true

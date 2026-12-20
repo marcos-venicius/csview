@@ -1,0 +1,6 @@
+//! The use cases: opening a file, filtering, sorting, editing, undoing, saving
+//! and changing settings.
+//!
+//! They drive the [`domain`](crate::domain) through ports (traits) that the
+//! [`infrastructure`](crate::infrastructure) implements, and own background
+//! work: progress and cancellation.

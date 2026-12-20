@@ -1,0 +1,6 @@
+//! Adapters to the operating system that implement the
+//! [`application`](crate::application) ports: the memory-mapped reader,
+//! encoding detection, the atomic file writer, settings storage and the file
+//! watcher.
+//!
+//! Only `main.rs` wires these in; no inner layer imports them.

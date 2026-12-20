@@ -1,0 +1,19 @@
+# Read by editors and by shfmt, which takes its settings from here.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.rs]
+indent_size = 4
+
+[*.sh]
+switch_case_indent = true
+
+[.githooks/**]
+switch_case_indent = true

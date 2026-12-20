@@ -1,0 +1,26 @@
+[package]
+name = "csview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "A fast desktop viewer and editor for very large CSV files."
+publish = false
+
+# Every dependency carries the reason it is here, and the next one has to earn
+# its line too (see CLAUDE.md).
+[dependencies]
+
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "deny"
+unused_qualifications = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
