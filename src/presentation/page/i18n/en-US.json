@@ -92,5 +92,7 @@
   "size.mb": "{size} MB",
   "size.gb": "{size} GB",
   "size.tb": "{size} TB",
-  "recent.forget": "Remove from the list"
+  "recent.forget": "Remove from the list",
+  "status.types": "Analyzing columns… {percent}%",
+  "column.options": "Fixed options: {count}"
 }

@@ -467,6 +467,25 @@ kbd {
   font-size: 12px;
 }
 
+/* Turns while the file is indexed or its column types worked out. */
+#status.working::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: -10px;
+  border: 2px solid var(--edge);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 #status .warning {
   color: var(--warning);
 }
@@ -602,6 +621,11 @@ kbd {
   cursor: cell;
 }
 
+/* Numbers line up on the right, as in a spreadsheet (FR-18). */
+.cell.numeric {
+  text-align: right;
+}
+
 .cell.active {
   background: var(--selection);
   box-shadow: inset 0 0 0 2px var(--accent);
@@ -611,6 +635,25 @@ kbd {
   color: var(--fg);
   font-weight: 600;
   line-height: 31px;
+}
+
+/* Before the title of a column with fixed options. */
+.options-icon {
+  display: inline-block;
+  margin-right: 4px;
+  color: var(--dim);
+  vertical-align: -2px;
+}
+
+.options-icon svg {
+  display: block;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .number {

@@ -55,7 +55,26 @@ export function statusTexts(t, count, doc, active) {
   const delimiter = t("status.delimiter", {
     name: name ? t(`delimiter.${name}`) : doc.delimiter,
   });
-  return { rows, cell, ragged, delimiter, encoding: t(`encoding.${doc.encoding}`) };
+  // Once the rows are counted, the column types may still be worked out.
+  const busy =
+    doc.complete && !doc.profileComplete ? t("status.types", { percent: doc.profilePercent }) : "";
+  return {
+    busy,
+    working: !(doc.complete && doc.profileComplete),
+    rows,
+    cell,
+    ragged,
+    delimiter,
+    encoding: t(`encoding.${doc.encoding}`),
+  };
+}
+
+/**
+ * What the header's icon says of a column with fixed options, or "" for a
+ * column without them (or not analyzed yet).
+ */
+export function optionsLabel(t, count, column) {
+  return column.options ? t("column.options", { count: count(column.options.length) }) : "";
 }
 
 /** The edit bar's reference for a cell: its column's letter and its row. */

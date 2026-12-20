@@ -499,7 +499,7 @@ impl App {
     }
 
     /// Whether something is still to come for the tab on screen: indexing,
-    /// or rows waiting for it.
+    /// the type scan, or rows waiting for indexing.
     fn busy(&self) -> bool {
         !self.waiting.is_empty()
             || self
@@ -507,7 +507,7 @@ impl App {
                 .active()
                 .content
                 .as_ref()
-                .is_some_and(Sheet::indexing)
+                .is_some_and(Sheet::working)
     }
 
     /// Tells the page how indexing is going, when that changed, and serves

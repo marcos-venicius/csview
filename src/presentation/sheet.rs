@@ -78,13 +78,16 @@ impl Sheet {
             self.document.dialect(),
             self.document.header(),
             &progress,
+            self.document.profiles(),
         ))
     }
 
-    /// Whether indexing is still going on, as far as the page was told.
+    /// Whether indexing or the type scan is still going on, as far as the
+    /// page was told.
     #[must_use]
-    pub fn indexing(&self) -> bool {
-        self.sent.is_some_and(|progress| !progress.complete)
+    pub fn working(&self) -> bool {
+        self.sent
+            .is_some_and(|progress| !progress.complete || !progress.profile_complete)
     }
 }
 
@@ -143,10 +146,11 @@ mod tests {
         Sheet::new(PathBuf::from(path), document)
     }
 
-    /// Waits for indexing to finish, well under cargo-mutants' timeout.
+    /// Waits for indexing and the type scan to finish, well under
+    /// cargo-mutants' timeout.
     fn indexed(sheet: &Sheet) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !sheet.document.progress().complete {
+        while !sheet.document.progress().profile_complete || !sheet.document.progress().complete {
             assert!(Instant::now() < deadline, "indexing never finished");
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -166,27 +170,35 @@ mod tests {
     fn the_description_is_sent_once_until_forgotten() {
         let mut sheet = sheet("a.csv", b"id,name\n1,Ana\n");
         indexed(&sheet);
-        assert!(!sheet.indexing(), "nothing sent yet");
+        assert!(!sheet.working(), "nothing sent yet");
         let first = sheet.update().expect("first description");
         assert_eq!(first["rows"], 1);
         assert_eq!(first["columns"][1]["title"], "name");
-        assert!(!sheet.indexing());
+        assert_eq!(first["columns"][0]["type"], "number");
+        assert!(!sheet.working());
         assert_eq!(sheet.update(), None);
         sheet.forget_sent();
         assert_eq!(sheet.update(), Some(first));
     }
 
     #[test]
-    fn indexing_is_as_last_sent() {
+    fn working_is_as_last_sent() {
         let mut sheet = sheet("a.csv", b"id\n1\n");
         indexed(&sheet);
         sheet.sent = Some(Progress {
             complete: false,
             ..sheet.document.progress()
         });
-        assert!(sheet.indexing());
+        assert!(sheet.working());
         assert!(sheet.update().is_some(), "progress moved on");
-        assert!(!sheet.indexing());
+        assert!(!sheet.working());
+        sheet.sent = Some(Progress {
+            profile_complete: false,
+            ..sheet.document.progress()
+        });
+        assert!(sheet.working(), "the type scan is still going on");
+        assert!(sheet.update().is_some());
+        assert!(!sheet.working());
     }
 
     #[test]

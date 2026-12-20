@@ -62,6 +62,7 @@ function showStart() {
   for (const span of document.querySelectorAll("#status span")) {
     span.textContent = "";
   }
+  document.getElementById("status").classList.remove("working");
   document.getElementById("status-text").textContent = t("status.no_file");
 }
 

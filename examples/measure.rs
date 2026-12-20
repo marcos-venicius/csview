@@ -44,6 +44,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         thread::sleep(Duration::from_millis(5));
     };
     let indexed = start.elapsed();
+    while document.profiles().is_none() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let typed = start.elapsed();
 
     let middle = progress.rows / 2;
     let jump = Instant::now();
@@ -73,6 +77,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         size / seconds
     );
     println!("jump to the middle: {jump:?} for {} rows", rows.len());
+    println!(
+        "column profiles:   {typed:?} ({:.0} MiB/s)",
+        size / typed.as_secs_f64()
+    );
+    for profile in document.profiles().unwrap_or_default() {
+        println!("  {:?}, options: {:?}", profile.kind, profile.options);
+    }
     println!("ragged rows:       {}", progress.ragged_rows);
     println!(
         "index size:        {checkpoints} checkpoints, {:.2} MiB",

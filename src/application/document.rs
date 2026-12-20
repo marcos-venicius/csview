@@ -1,16 +1,20 @@
 //! An open CSV file: its dialect, its header and its rows, readable while the
-//! row index is still being built in the background.
+//! row index is still being built in the background, and what its columns
+//! hold (their types and fixed options), worked out from the whole file by a
+//! second background scan.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 
 use super::ports::ByteSource;
 use crate::domain::detect::{Overrides, SAMPLE_LEN, detect, looks_binary};
 use crate::domain::dialect::Dialect;
 use crate::domain::index::{RowIndex, STRIDE};
+use crate::domain::options::OptionGuess;
 use crate::domain::records::{RecordReader, RecordSpan};
+use crate::domain::types::{ColumnType, TypeGuess};
 
 /// How far the background scan has got, in terms of data rows (the header
 /// is not a row).
@@ -28,6 +32,19 @@ pub struct Progress {
     pub columns: usize,
     /// Rows with a different number of fields than the first record.
     pub ragged_rows: usize,
+    /// Data bytes looked at so far to work out what the columns hold.
+    pub profile_scanned: usize,
+    /// Whether what the columns hold is known.
+    pub profile_complete: bool,
+}
+
+/// What a column holds, as the whole file shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnProfile {
+    /// Its type (FR-18).
+    pub kind: ColumnType,
+    /// Its fixed options, in byte order, when it has them.
+    pub options: Option<Vec<String>>,
 }
 
 impl Progress {
@@ -48,14 +65,29 @@ pub struct Document {
     dialect: Dialect,
     header: Option<Vec<String>>,
     shared: Arc<Shared>,
-    worker: Option<JoinHandle<()>>,
+    workers: Vec<JoinHandle<()>>,
 }
 
-/// What the document shares with its indexing thread.
+/// What the document shares with its background threads.
 #[derive(Debug)]
 struct Shared {
     index: RwLock<RowIndex>,
+    /// How far the column scan has got: an offset in the file.
+    profile_scanned: AtomicUsize,
+    /// What the columns hold, once the whole file has been looked at.
+    profiles: OnceLock<Vec<ColumnProfile>>,
     cancel: AtomicBool,
+}
+
+impl Shared {
+    fn new(data_start: usize) -> Self {
+        Self {
+            index: RwLock::new(RowIndex::new(data_start)),
+            profile_scanned: AtomicUsize::new(data_start),
+            profiles: OnceLock::new(),
+            cancel: AtomicBool::new(false),
+        }
+    }
 }
 
 /// Why a file cannot be opened as a CSV.
@@ -68,7 +100,8 @@ pub enum OpenError {
 impl Document {
     /// Opens the CSV in `source`: detects its dialect (keeping what
     /// `overrides` sets), reads its header, and starts indexing its rows in
-    /// the background. Rows near the start can be read at once.
+    /// the background, while a second scan works out what the columns hold. Rows
+    /// near the start can be read at once.
     ///
     /// # Errors
     ///
@@ -85,23 +118,25 @@ impl Document {
             reader.read();
             reader.decode(dialect.encoding)
         });
-        let shared = Arc::new(Shared {
-            index: RwLock::new(RowIndex::new(data_start)),
-            cancel: AtomicBool::new(false),
-        });
-        let worker = {
+        let shared = Arc::new(Shared::new(data_start));
+        let indexer = {
             let source = Arc::clone(&source);
             let shared = Arc::clone(&shared);
             thread::spawn(move || {
                 build_index(source.bytes(), data_start, dialect.delimiter, &shared);
             })
         };
+        let profiler = {
+            let source = Arc::clone(&source);
+            let shared = Arc::clone(&shared);
+            thread::spawn(move || profile_columns(source.bytes(), dialect, &shared))
+        };
         Ok(Self {
             source,
             dialect,
             header,
             shared,
-            worker: Some(worker),
+            workers: vec![indexer, profiler],
         })
     }
 
@@ -134,7 +169,15 @@ impl Document {
             complete: index.is_complete(),
             columns: index.max_fields(),
             ragged_rows: index.ragged_records(),
+            profile_scanned: self.shared.profile_scanned.load(Ordering::Relaxed) - data_start,
+            profile_complete: self.shared.profiles.get().is_some(),
         }
+    }
+
+    /// What each column holds, once the whole file has been looked at.
+    #[must_use]
+    pub fn profiles(&self) -> Option<&[ColumnProfile]> {
+        self.shared.profiles.get().map(Vec::as_slice)
     }
 
     /// Up to `count` data rows from row `first` (0 is the first row after the
@@ -154,8 +197,8 @@ impl Document {
 impl Drop for Document {
     fn drop(&mut self) {
         self.shared.cancel.store(true, Ordering::Relaxed);
-        if let Some(worker) = self.worker.take() {
-            // A panic in the worker has nothing left to report to.
+        for worker in self.workers.drain(..) {
+            // A panic in a worker has nothing left to report to.
             worker.join().ok();
         }
     }
@@ -217,6 +260,45 @@ fn build_index(bytes: &[u8], data_start: usize, delimiter: u8, shared: &Shared) 
     }
 }
 
+/// Reads every data record of `bytes` and works out what each column holds,
+/// a [`STRIDE`] of records at a time, until the end or until cancelled.
+fn profile_columns(bytes: &[u8], dialect: Dialect, shared: &Shared) {
+    let mut reader = RecordReader::new(bytes, dialect.encoding.preamble_len(), dialect.delimiter);
+    if dialect.has_header {
+        reader.skip();
+    }
+    let mut types = TypeGuess::new();
+    let mut options = OptionGuess::new();
+    loop {
+        if shared.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let batch = std::iter::from_fn(|| {
+            let span = reader.read()?;
+            types.observe(reader.fields());
+            options.observe(reader.fields());
+            Some(span.end)
+        });
+        let (count, end) = batch
+            .take(STRIDE)
+            .fold((0, None), |(count, _), end| (count + 1, Some(end)));
+        if count < STRIDE {
+            let profiles = types
+                .types()
+                .into_iter()
+                .zip(options.options(dialect.encoding))
+                .map(|(kind, options)| ColumnProfile { kind, options })
+                .collect();
+            shared.profile_scanned.store(bytes.len(), Ordering::Relaxed);
+            shared.profiles.set(profiles).ok();
+            return;
+        }
+        shared
+            .profile_scanned
+            .store(end.unwrap_or_default(), Ordering::Relaxed);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
@@ -235,7 +317,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let progress = document.progress();
-            if progress.complete {
+            if progress.complete && progress.profile_complete {
                 return progress;
             }
             assert!(Instant::now() < deadline, "indexing did not finish");
@@ -372,6 +454,8 @@ mod tests {
                 complete: true,
                 columns: 3,
                 ragged_rows: 2,
+                profile_scanned: 16,
+                profile_complete: true,
             }
         );
     }
@@ -474,10 +558,7 @@ mod tests {
     // --- build_index ---
 
     fn shared() -> Shared {
-        Shared {
-            index: RwLock::new(RowIndex::new(0)),
-            cancel: AtomicBool::new(false),
-        }
+        Shared::new(0)
     }
 
     #[test]
@@ -505,10 +586,7 @@ mod tests {
 
     #[test]
     fn build_index_starts_after_the_preamble() {
-        let shared = Shared {
-            index: RwLock::new(RowIndex::new(3)),
-            cancel: AtomicBool::new(false),
-        };
+        let shared = Shared::new(3);
         build_index(b"\xEF\xBB\xBF1,2\n", 3, b',', &shared);
         let index = shared.index.read().unwrap_or_else(PoisonError::into_inner);
         assert_eq!(index.records(), 1);
@@ -525,6 +603,99 @@ mod tests {
         assert!(!index.is_complete());
     }
 
+    // --- profile_columns ---
+
+    fn profiled(text: &str, has_header: bool) -> Shared {
+        let shared = shared();
+        profile_columns(text.as_bytes(), dialect(has_header), &shared);
+        shared
+    }
+
+    /// The type of each column `shared` found, or `None`.
+    fn kinds(shared: &Shared) -> Option<Vec<ColumnType>> {
+        let profiles = shared.profiles.get()?;
+        Some(profiles.iter().map(|profile| profile.kind).collect())
+    }
+
+    #[test]
+    fn profile_columns_reads_every_record() {
+        use crate::domain::types::Convention::Either;
+        // The record that makes the first column text comes after a whole
+        // stride of numbers.
+        let mut text = numbered(STRIDE);
+        text.push_str("x,name\n");
+        let shared = profiled(&text, true);
+        assert_eq!(
+            kinds(&shared),
+            Some(vec![ColumnType::Text, ColumnType::Text])
+        );
+        assert_eq!(shared.profile_scanned.load(Ordering::Relaxed), text.len());
+        let shared = profiled(&numbered(STRIDE * 2), true);
+        assert_eq!(
+            kinds(&shared),
+            Some(vec![ColumnType::Number(Either), ColumnType::Text])
+        );
+    }
+
+    #[test]
+    fn profile_columns_leaves_the_header_out() {
+        use crate::domain::types::Convention::Either;
+        let shared = profiled("id\n1\n", true);
+        assert_eq!(kinds(&shared), Some(vec![ColumnType::Number(Either)]));
+        let shared = profiled("id\n1\n", false);
+        assert_eq!(kinds(&shared), Some(vec![ColumnType::Text]));
+    }
+
+    #[test]
+    fn profile_columns_starts_after_the_preamble() {
+        use crate::domain::types::Convention::Either;
+        let shared = shared();
+        let dialect = Dialect {
+            encoding: Encoding::Utf8 { bom: true },
+            ..dialect(false)
+        };
+        profile_columns(b"\xEF\xBB\xBF1\n", dialect, &shared);
+        assert_eq!(kinds(&shared), Some(vec![ColumnType::Number(Either)]));
+    }
+
+    #[test]
+    fn profile_columns_stops_when_cancelled() {
+        let shared = shared();
+        shared.cancel.store(true, Ordering::Relaxed);
+        profile_columns(numbered(10).as_bytes(), dialect(true), &shared);
+        assert_eq!(shared.profiles.get(), None);
+        assert_eq!(shared.profile_scanned.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn the_document_knows_what_its_columns_hold() {
+        use crate::domain::types::Convention::{American, Either};
+        let mut text = String::from("\u{feff}id,price,when,state\n");
+        for i in 0..20 {
+            let state = ["SP", "RJ"][i % 2];
+            writeln!(text, "{i},2.5,2024-12-20,{state}").ok();
+        }
+        let document = open(text.as_bytes());
+        let progress = wait(&document);
+        assert_eq!(progress.profile_scanned, progress.bytes_total);
+        let profile = |kind, options: Option<&[&str]>| ColumnProfile {
+            kind,
+            options: options.map(|options| options.iter().map(|&o| o.to_owned()).collect()),
+        };
+        assert_eq!(
+            document.profiles(),
+            Some(
+                [
+                    profile(ColumnType::Number(Either), None),
+                    profile(ColumnType::Number(American), Some(&["2.5"])),
+                    profile(ColumnType::Date(Either), Some(&["2024-12-20"])),
+                    profile(ColumnType::Text, Some(&["RJ", "SP"])),
+                ]
+                .as_slice()
+            )
+        );
+    }
+
     // --- Progress ---
 
     fn progress(rows: usize, scanned: usize, total: usize, complete: bool) -> Progress {
@@ -535,6 +706,8 @@ mod tests {
             complete,
             columns: 1,
             ragged_rows: 0,
+            profile_scanned: 0,
+            profile_complete: false,
         }
     }
 

@@ -9,6 +9,7 @@ import {
   columnWidth,
   editbarRows,
   numbersWidth,
+  optionsLabel,
   statusTexts,
 } from "../lib/format.js";
 import { navigate } from "../lib/navigation.js";
@@ -191,7 +192,7 @@ export class Grid {
     header.style.width = `${width}px`;
     header.style.transform = `translateX(${-left}px)`;
     header.replaceChildren(
-      ...this.columnsShown(shown, (index) => element("title", this.doc.columns[index].title)),
+      ...this.columnsShown(shown, (index) => this.title(this.doc.columns[index])),
     );
 
     const lines = [];
@@ -207,6 +208,9 @@ export class Grid {
           const cell = element("cell", values ? cellText(values[column] ?? "") : "");
           cell.dataset.row = index;
           cell.dataset.column = column;
+          if (this.doc.columns[column].type === "number") {
+            cell.classList.add("numeric");
+          }
           if (index === this.active.row && column === this.active.column) {
             cell.classList.add("active");
           }
@@ -235,6 +239,20 @@ export class Grid {
     this.reportView();
   }
 
+  /** A column's header: its title, after an icon when it has fixed options. */
+  title(column) {
+    const node = element("title", column.title);
+    const label = optionsLabel(this.t, this.count, column);
+    if (label) {
+      const icon = element("options-icon");
+      icon.title = label;
+      icon.setAttribute("aria-label", label);
+      icon.append($("options-icon").content.firstElementChild.cloneNode(true));
+      node.prepend(icon);
+    }
+    return node;
+  }
+
   columnsShown(shown, make) {
     const nodes = [];
     for (let column = shown.first; column < shown.end; column += 1) {
@@ -253,7 +271,8 @@ export class Grid {
     content.rows = editbarRows(value);
     $("cell-ref").textContent = cellReference(this.count, this.doc, this.active);
     const texts = statusTexts(this.t, this.count, this.doc, this.active);
-    $("status-text").textContent = "";
+    $("status-text").textContent = texts.busy;
+    $("status").classList.toggle("working", texts.working);
     $("status-rows").textContent = texts.rows;
     $("status-cell").textContent = texts.cell;
     $("status-ragged").textContent = texts.ragged;

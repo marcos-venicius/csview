@@ -11,6 +11,7 @@ import {
   numberFormat,
   numbersWidth,
   openedAt,
+  optionsLabel,
   recentDetails,
   statusTexts,
 } from "./format.js";
@@ -20,6 +21,8 @@ const t = translator({
   "status.rows": "{rows} rows",
   "status.rows_one": "1 row",
   "status.indexing": "Indexing… {percent}% · ~{rows} rows",
+  "status.types": "Analyzing columns… {percent}%",
+  "column.options": "Fixed options: {count}",
   "status.cell": "Row {row}, column {letter} ({title})",
   "status.ragged": "{count} ragged rows",
   "status.ragged_one": "1 ragged row",
@@ -40,6 +43,8 @@ const doc = {
   estimatedRows: 2000000,
   complete: true,
   percent: 100,
+  profileComplete: true,
+  profilePercent: 100,
   delimiter: ",",
   encoding: "utf-8",
   raggedRows: 0,
@@ -66,6 +71,8 @@ test("numbers follow the language", () => {
 
 test("status of a complete file", () => {
   assert.deepEqual(statusTexts(t, count, doc, { row: 9, column: 1 }), {
+    busy: "",
+    working: false,
     rows: "1.234.567 rows",
     cell: "Row 10, column B (nome)",
     ragged: "",
@@ -78,6 +85,25 @@ test("status while indexing", () => {
   const indexing = { ...doc, complete: false, percent: 42 };
   assert.equal(statusTexts(t, count, indexing, null).rows, "Indexing… 42% · ~2.000.000 rows");
   assert.equal(statusTexts(t, count, indexing, null).cell, "");
+  assert.equal(statusTexts(t, count, indexing, null).busy, "");
+  assert.equal(statusTexts(t, count, indexing, null).working, true);
+  const both = { ...indexing, profileComplete: false, profilePercent: 30 };
+  assert.equal(statusTexts(t, count, both, null).busy, "", "the rows are said first");
+  assert.equal(statusTexts(t, count, both, null).working, true);
+});
+
+test("the label of a column with fixed options", () => {
+  assert.equal(optionsLabel(t, count, { title: "uf", options: ["RJ", "SP"] }), "Fixed options: 2");
+  assert.equal(optionsLabel(t, count, { title: "id", options: null }), "");
+  assert.equal(optionsLabel(t, count, { title: "id" }), "");
+});
+
+test("status while the column types are worked out", () => {
+  const analyzing = { ...doc, profileComplete: false, profilePercent: 73 };
+  const texts = statusTexts(t, count, analyzing, null);
+  assert.equal(texts.busy, "Analyzing columns… 73%");
+  assert.equal(texts.working, true);
+  assert.equal(texts.rows, "1.234.567 rows");
 });
 
 test("one row and ragged rows", () => {
