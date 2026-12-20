@@ -97,7 +97,12 @@ Test layout:
   with no DOM access are tested directly, which is one more reason to keep DOM code thin
   (see "Architecture").
 - Large-file performance targets from `REQUIREMENTS.md` are checked against files made by
-  the project's CSV generator, never against files committed to the repository.
+  the project's CSV generator, never against files committed to the repository:
+  `cargo run --release --example generate -- 20000000 target/perf/20m.csv`, then
+  `cargo run --release --example measure -- target/perf/20m.csv`. Re-measure after any
+  change to reading, indexing or detection, and report the numbers.
+- `examples/` holds those development tools. They are excluded from mutation testing
+  (`.cargo/mutants.toml`) and checked by running them.
 
 ## Formatting and linting
 
