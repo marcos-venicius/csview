@@ -7,10 +7,13 @@ import { translator } from "../lib/i18n.js";
 import { matches, tooltip } from "../lib/keys.js";
 import { cycle } from "../lib/tabs.js";
 import { Grid } from "./grid.js";
+import { HelpScreen } from "./help.js";
 import { SettingsScreen } from "./settings.js";
 import { TabStrip } from "./tabs.js";
 
-const shortcuts = JSON.parse(document.getElementById("shortcuts").textContent);
+/** The shortcut table (presentation/shortcuts.rs): `[action, keys]` in order. */
+const shortcutList = JSON.parse(document.getElementById("shortcuts").textContent);
+const shortcuts = Object.fromEntries(shortcutList);
 /** The interface text, replaced when the user picks another language. */
 let current = translator(JSON.parse(document.getElementById("strings").textContent));
 const t = (key, values) => current(key, values);
@@ -23,6 +26,8 @@ function send(message) {
 const grid = new Grid(t, numberFormat(document.documentElement.lang), send);
 const strip = new TabStrip(t, send, () => grid.flush());
 const settings = new SettingsScreen(send);
+const help = new HelpScreen();
+help.draw(t, shortcutList);
 
 /** The id of the tab on screen: replies for any other are stale. */
 let shown = 0;
@@ -34,11 +39,18 @@ const actions = {
   close_tab: () => strip.close(strip.active),
   next_tab: () => strip.select(cycle(strip.active, strip.list.length, 1)),
   previous_tab: () => strip.select(cycle(strip.active, strip.list.length, -1)),
-  settings: () => settings.toggle(),
+  settings: () => {
+    help.hide();
+    settings.toggle();
+  },
+  help: () => {
+    settings.hide();
+    help.toggle();
+  },
 };
 
-/** What still works while the settings screen is open. */
-const overModal = new Set(["settings"]);
+/** What still works while a modal screen is open: opening the other one. */
+const overModal = new Set(["settings", "help"]);
 
 /** The start screen, for a tab with no file. */
 function showStart() {
@@ -86,7 +98,7 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("keydown", (event) => {
   for (const [action, run] of Object.entries(actions)) {
-    if (settings.open && !overModal.has(action)) {
+    if ((settings.open || help.open) && !overModal.has(action)) {
       continue;
     }
     if ((shortcuts[action] ?? []).some((combo) => matches(event, combo))) {
@@ -151,6 +163,7 @@ window.csview = {
     grid.count = numberFormat(tag);
     translate();
     strip.render();
+    help.draw(t, shortcutList);
     if (document.getElementById("grid").hidden) {
       showStart();
     } else {

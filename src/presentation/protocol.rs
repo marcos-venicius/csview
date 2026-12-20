@@ -23,6 +23,8 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/style.css", CSS, include_bytes!("page/style.css")),
     ("/dom/app.js", JS, include_bytes!("page/dom/app.js")),
     ("/dom/grid.js", JS, include_bytes!("page/dom/grid.js")),
+    ("/dom/help.js", JS, include_bytes!("page/dom/help.js")),
+    ("/dom/modal.js", JS, include_bytes!("page/dom/modal.js")),
     (
         "/dom/settings.js",
         JS,
@@ -116,7 +118,7 @@ pub fn shell(language: Language, theme: Theme) -> String {
             1,
         )
         .replacen(
-            "id=\"shortcuts\">{}<",
+            "id=\"shortcuts\">[]<",
             &format!("id=\"shortcuts\">{}<", script_safe(&shortcuts::json())),
             1,
         )
@@ -174,10 +176,13 @@ mod tests {
     fn the_shell_carries_language_theme_text_and_shortcuts() {
         let page = shell(Language::PtBr, Theme::SerenoDark);
         assert!(page.contains("<html lang=\"pt-BR\" data-theme=\"sereno-dark\">"));
-        assert_eq!(embedded_json(&page, "strings")["action.save"], "Salvar");
         assert_eq!(
-            embedded_json(&page, "shortcuts")["open"],
-            serde_json::json!(["Ctrl+O"])
+            embedded_json(&page, "strings")["action.open"],
+            "Abrir arquivo"
+        );
+        assert_eq!(
+            embedded_json(&page, "shortcuts")[0],
+            serde_json::json!(["move", ["↑ ↓ ← →"]])
         );
     }
 
@@ -186,7 +191,7 @@ mod tests {
         let page = shell(Language::EnUs, Theme::System);
         assert!(page.contains("<html lang=\"en-US\">"));
         assert!(!page.contains("data-theme"));
-        assert_eq!(embedded_json(&page, "strings")["action.save"], "Save");
+        assert_eq!(embedded_json(&page, "strings")["action.open"], "Open file");
     }
 
     #[test]

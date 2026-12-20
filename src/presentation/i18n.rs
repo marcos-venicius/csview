@@ -59,8 +59,14 @@ mod tests {
 
     #[test]
     fn reads_each_language() {
-        assert_eq!(Strings::new(Language::EnUs).text("action.save"), "Save");
-        assert_eq!(Strings::new(Language::PtBr).text("action.save"), "Salvar");
+        assert_eq!(
+            Strings::new(Language::EnUs).text("action.open"),
+            "Open file"
+        );
+        assert_eq!(
+            Strings::new(Language::PtBr).text("action.open"),
+            "Abrir arquivo"
+        );
     }
 
     #[test]

@@ -15,54 +15,34 @@ const fn shortcut(id: &'static str, keys: &'static [&'static str]) -> Shortcut {
     Shortcut { id, keys }
 }
 
-/// Every shortcut, in the order the help lists them (REQUIREMENTS.md,
-/// section 12).
+/// Every shortcut that works so far, in the order the help lists them
+/// (REQUIREMENTS.md, section 12). A shortcut joins the table in the change
+/// that makes it work, so that neither the help nor `--help` promises one
+/// that does nothing yet.
 pub const SHORTCUTS: &[Shortcut] = &[
     shortcut("move", &["↑ ↓ ← →"]),
     shortcut("jump", &["Ctrl+↑ ↓ ← →"]),
-    shortcut("extend", &["Shift+↑ ↓ ← →"]),
     shortcut("page", &["PgUp", "PgDn"]),
     shortcut("first_last", &["Ctrl+Home", "Ctrl+End"]),
     shortcut("right_left", &["Tab", "Shift+Tab"]),
-    shortcut("edit", &["Enter", "F2"]),
-    shortcut("cancel", &["Esc"]),
-    shortcut("clear", &["Delete"]),
-    shortcut("copy", &["Ctrl+C"]),
-    shortcut("cut", &["Ctrl+X"]),
-    shortcut("paste", &["Ctrl+V"]),
-    shortcut("undo", &["Ctrl+Z"]),
-    shortcut("redo", &["Ctrl+Shift+Z", "Ctrl+Y"]),
-    shortcut("select_row", &["Shift+Space"]),
-    shortcut("select_column", &["Ctrl+Space"]),
-    shortcut("select_all", &["Ctrl+A"]),
-    shortcut("insert", &["Ctrl+Alt+="]),
-    shortcut("delete", &["Ctrl+Alt+-"]),
-    shortcut("column_menu", &["Alt+↓"]),
-    shortcut("find", &["Ctrl+F"]),
-    shortcut("goto", &["Ctrl+G"]),
-    shortcut("save", &["Ctrl+S"]),
-    shortcut("save_as", &["Ctrl+Shift+S"]),
     shortcut("open", &["Ctrl+O"]),
-    shortcut("reload", &["Ctrl+R"]),
     shortcut("new_tab", &["Ctrl+T"]),
     shortcut("close_tab", &["Ctrl+W"]),
     shortcut("next_tab", &["Ctrl+Tab"]),
     shortcut("previous_tab", &["Ctrl+Shift+Tab"]),
-    shortcut("zoom_in", &["Ctrl++"]),
-    shortcut("zoom_out", &["Ctrl+-"]),
-    shortcut("zoom_reset", &["Ctrl+0"]),
     shortcut("settings", &["Ctrl+,"]),
     shortcut("help", &["F1"]),
 ];
 
-/// The table as the page reads it: a JSON object of action to keys.
+/// The table as the page reads it: a JSON list of `[action, keys]` pairs,
+/// in the table's order, which an object would not keep.
 #[must_use]
 pub fn json() -> String {
-    let table: serde_json::Map<String, serde_json::Value> = SHORTCUTS
+    let table: Vec<(&str, &[&str])> = SHORTCUTS
         .iter()
-        .map(|shortcut| (shortcut.id.to_owned(), shortcut.keys.into()))
+        .map(|shortcut| (shortcut.id, shortcut.keys))
         .collect();
-    serde_json::Value::Object(table).to_string()
+    serde_json::to_string(&table).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -87,13 +67,18 @@ mod tests {
     }
 
     #[test]
-    fn the_page_gets_every_action() {
-        let table: serde_json::Value = serde_json::from_str(&json()).unwrap();
-        assert_eq!(table["open"], serde_json::json!(["Ctrl+O"]));
-        assert_eq!(table["redo"], serde_json::json!(["Ctrl+Shift+Z", "Ctrl+Y"]));
+    fn the_page_gets_every_action_in_order() {
+        let table: Vec<(String, Vec<String>)> = serde_json::from_str(&json()).unwrap();
+        let ids: Vec<&str> = table.iter().map(|(id, _)| id.as_str()).collect();
+        let expected: Vec<&str> = SHORTCUTS.iter().map(|shortcut| shortcut.id).collect();
+        assert_eq!(ids, expected);
+        assert_eq!(table[0], ("move".to_owned(), vec!["↑ ↓ ← →".to_owned()]));
         assert_eq!(
-            table.as_object().map(serde_json::Map::len),
-            Some(SHORTCUTS.len())
+            table[2],
+            (
+                "page".to_owned(),
+                vec!["PgUp".to_owned(), "PgDn".to_owned()]
+            )
         );
     }
 }
