@@ -120,7 +120,13 @@ if grep -q '\.rs$' <<<"${changed}"; then
   need cargo-mutants "cargo install --locked cargo-mutants"
   mkdir -p target
   changes_diff >target/changes.diff
-  cargo mutants --in-diff target/changes.diff
+  # Exit status 3 means some mutants made the tests hang (an endless loop,
+  # say) and none survived: a mutant that never lets the tests pass is caught.
+  status=0
+  cargo mutants --in-diff target/changes.diff || status=$?
+  if ((status != 0 && status != 3)); then
+    exit "${status}"
+  fi
 fi
 
 js_changed=()

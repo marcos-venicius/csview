@@ -83,6 +83,10 @@ broken tests nothing. For each change, run mutation testing over the code you to
 - JS: [Stryker](https://stryker-mutator.io/) with its TAP runner, which runs the
   `node --test` suite, scoped to the files you changed.
 
+A mutant that makes the tests hang until cargo-mutants' timeout (an endless loop) counts
+as caught: the tests never pass with it. `scripts/check.sh` accepts cargo-mutants' exit
+status 3 (timeouts, nothing missed) for that reason.
+
 **No surviving mutant in changed code.** A surviving mutant means a missing or weak test:
 strengthen the test, do not delete the mutant. If a mutant is truly equivalent (the
 mutated code behaves identically), exclude it explicitly in the tool's config with a
