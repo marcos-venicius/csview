@@ -11,8 +11,9 @@
 set -euo pipefail
 export LC_ALL=C.UTF-8
 
+rule_line='^  ([a-z-]+): '
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-hook=${HOOK:-$here/../commit-msg}
+hook=${HOOK:-${here}/../commit-msg}
 quiet=${1:-}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -22,66 +23,91 @@ failed=0
 
 pass() {
   passed=$((passed + 1))
-  if [[ $quiet != -q ]]; then
+  if [[ ${quiet} != -q ]]; then
     echo "ok - $1"
   fi
 }
 
 fail() {
   failed=$((failed + 1))
-  if [[ $quiet != -q ]]; then
+  if [[ ${quiet} != -q ]]; then
     printf 'not ok - %s\n%s\n' "$1" "$2"
   fi
 }
 
-# expect <name> <rules, space-separated, "" for none> <message>
+# expect <name> <rules, space-separated, in the order the hook reports them, "" for
+# none> <message>
 expect() {
-  local name=$1 want got out status
-  want=$(tr ' ' '\n' <<<"$2" | sed '/^$/d' | sort | paste -sd ' ' -)
-  printf '%s' "$3" >"$tmp/msg"
-  status=0
+  local name=$1 want=$2 got='' out line status=0 want_status=1
+  if [[ -z ${want} ]]; then
+    want_status=0
+  fi
+  printf '%s' "$3" >"${tmp}/msg"
   # LC_ALL=C: the hook must set its own locale to count characters.
-  out=$(LC_ALL=C "$hook" "$tmp/msg" 2>&1) || status=$?
-  got=$(sed -n 's/^  \([a-z-]*\): .*/\1/p' <<<"$out" | sort | paste -sd ' ' -)
-  if [[ -z $want && $status -eq 0 && -z $got && -z $out ]] ||
-    [[ -n $want && $status -eq 1 && $got == "$want" ]]; then
-    pass "$name"
+  out=$(LC_ALL=C "${hook}" "${tmp}/msg" 2>&1) || status=$?
+  while IFS= read -r line; do
+    if [[ ${line} =~ ${rule_line} ]]; then
+      got+=${got:+ }${BASH_REMATCH[1]}
+    fi
+  done <<<"${out}"
+  if [[ ${status} -eq ${want_status} && ${got} == "${want}" ]] &&
+    [[ -n ${want} || -z ${out} ]]; then
+    pass "${name}"
   else
-    fail "$name" "  want: [${want}] exit $([[ -z $want ]] && echo 0 || echo 1)
-  got:  [${got}] exit $status
-$(sed 's/^/  | /' <<<"$out")"
+    fail "${name}" "  want: [${want}] exit ${want_status}
+  got:  [${got}] exit ${status}
+  | ${out//$'\n'/$'\n'  | }"
   fi
 }
 
+# repeat <text> <count>: sets REPLY to <text> repeated <count> times.
 repeat() {
-  local out=''
-  for ((i = 0; i < $2; i++)); do out+=$1; done
-  printf '%s' "$out"
+  local i
+  REPLY=''
+  for ((i = 0; i < $2; i++)); do
+    REPLY+=$1
+  done
 }
 
 nl=$'\n'
+repeat a 66
+a66=${REPLY}
+repeat a 67
+a67=${REPLY}
+repeat a 90
+a90=${REPLY}
+repeat á 66
+accented66=${REPLY}
+repeat 'abc ' 17
+abc17=${REPLY}
+repeat 'issue ' 15
+issues15=${REPLY}
+repeat 'word ' 15
+words15=${REPLY}
+repeat 'word ' 16
+words16=${REPLY}
 
 # --- accepted -----------------------------------------------------------------
 
 for type in feat fix refactor perf test docs style build ci chore; do
-  expect "type $type" "" "$type: add something"
+  expect "type ${type}" "" "${type}: add something"
 done
 expect "scope" "" "feat(grid): add frozen columns"
 expect "scope with digits and hyphens" "" "fix(csv-2-parser): handle quoted newlines"
 expect "single-letter scope" "" "fix(a): handle it"
 expect "scope with a digit in its first word" "" "fix(utf8): decode latin-1 input"
-expect "subject of exactly 72 characters" "" "feat: $(repeat a 66)"
+expect "subject of exactly 72 characters" "" "feat: ${a66}"
 expect "subject with trailing whitespace" "" "feat: add tabs   "
-expect "72 characters plus trailing whitespace" "" "feat: $(repeat a 66)   "
-expect "72 characters with accents" "" "feat: $(repeat á 66)"
+expect "72 characters plus trailing whitespace" "" "feat: ${a66}   "
+expect "72 characters with accents" "" "feat: ${accented66}"
 expect "leading blank lines" "" "${nl}${nl}feat: add tabs"
 expect "body" "" "feat(sort): sort by several columns${nl}${nl}Each column sorted is appended as the next criterion.${nl}A second paragraph."
-expect "body line of exactly 72 characters" "" "feat: x${nl}${nl}$(repeat 'abc ' 17)abcd"
-expect "long body line without spaces" "" "docs: link the spec${nl}${nl}https://example.com/$(repeat a 90)"
-expect "long trailer" "" "fix: x${nl}${nl}Refs: $(repeat 'issue ' 15)"
+expect "body line of exactly 72 characters" "" "feat: x${nl}${nl}${abc17}abcd"
+expect "long body line without spaces" "" "docs: link the spec${nl}${nl}https://example.com/${a90}"
+expect "long trailer" "" "fix: x${nl}${nl}Refs: ${issues15}"
 expect "breaking change" "" "feat(cli)!: drop --foreground${nl}${nl}BREAKING CHANGE: the flag is gone"
 expect "breaking change, hyphenated footer" "" "feat!: drop it${nl}${nl}BREAKING-CHANGE: it is gone"
-expect "long breaking change footer" "" "feat!: drop it${nl}${nl}BREAKING CHANGE: $(repeat 'word ' 16)"
+expect "long breaking change footer" "" "feat!: drop it${nl}${nl}BREAKING CHANGE: ${words16}"
 expect "human co-author" "" "feat: x${nl}${nl}Co-authored-by: Jane Doe <jane@example.com>"
 expect "co-author whose name contains claude" "" "feat: x${nl}${nl}Co-authored-by: Claudette McClaude <c@example.com>"
 expect "mentions CLAUDE.md in the subject" "" "docs: update CLAUDE.md"
@@ -115,17 +141,17 @@ expect "two spaces after the colon" "subject-summary" "feat:  add tabs"
 expect "upper-case summary" "subject-case" "feat: Add tabs"
 expect "no space, upper case and period" "subject-summary" "feat:Add tabs."
 expect "period" "subject-period" "feat: add tabs."
-expect "subject of 73 characters" "subject-length" "feat: $(repeat a 67)"
+expect "subject of 73 characters" "subject-length" "feat: ${a67}"
 expect "no blank line after the subject" "blank-line" "feat: x${nl}body"
-expect "long second line" "blank-line body-length" "feat: x${nl}$(repeat 'word ' 16)"
+expect "long second line" "blank-line body-length" "feat: x${nl}${words16}"
 expect "breaking footer on the second line" "blank-line" "feat!: x${nl}BREAKING CHANGE: y"
-expect "body line of 73 characters" "body-length" "feat: x${nl}${nl}$(repeat 'abc ' 17)abcde"
-expect "long body line after the first" "body-length" "feat: x${nl}${nl}short${nl}$(repeat 'word ' 16)"
+expect "body line of 73 characters" "body-length" "feat: x${nl}${nl}${abc17}abcde"
+expect "long body line after the first" "body-length" "feat: x${nl}${nl}short${nl}${words16}"
 expect "breaking marker without footer" "breaking-footer" "feat!: drop it"
 expect "breaking footer without marker" "breaking-marker" "feat: drop it${nl}${nl}BREAKING CHANGE: it is gone"
 expect "empty breaking footer" "breaking-footer" "feat!: drop it${nl}${nl}BREAKING CHANGE: "
 expect "several problems at once" "subject-type subject-case subject-period" "Feat: Add tabs."
-expect "length and shape" "subject-length subject-format" "$(repeat 'word ' 15)"
+expect "length and shape" "subject-length subject-format" "${words15}"
 
 # --- attribution --------------------------------------------------------------
 
@@ -146,7 +172,7 @@ expect "made-with" "attribution-trailer" "feat: x${nl}${nl}Made-with: some tool"
 expect "ai- trailer" "attribution-trailer" "feat: x${nl}${nl}AI-Generated: yes"
 expect "trailer with no space after the colon" "attribution-trailer" "feat: x${nl}${nl}Co-Authored-By:Claude"
 expect "trailer in the middle of the body" "attribution-trailer" "feat: x${nl}${nl}Co-Authored-By: Claude${nl}${nl}More text."
-expect "claude code footer" "attribution-emoji attribution-phrase attribution-link" "feat: x${nl}${nl}🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+expect "claude code footer" "attribution-phrase attribution-link attribution-emoji" "feat: x${nl}${nl}🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 expect "generated by AI" "attribution-phrase" "feat: x${nl}${nl}Generated by AI."
 expect "written using gemini" "attribution-phrase" "feat: x${nl}${nl}Written using Gemini"
 expect "made with an ai" "attribution-phrase" "feat: x${nl}${nl}made with an AI"
@@ -157,19 +183,19 @@ expect "phrase in the subject" "attribution-phrase" "feat: add tabs, generated b
 expect "session link" "attribution-link" "feat: x${nl}${nl}See https://claude.ai/code/session_1"
 expect "robot alone" "attribution-emoji" "feat: x${nl}${nl}done 🤖"
 expect "attribution on a merge" "attribution-trailer" "Merge branch 'x'${nl}${nl}Co-Authored-By: Claude <noreply@anthropic.com>"
-expect "attribution and format together" "subject-format attribution-trailer" "Add tabs${nl}${nl}Co-Authored-By: Claude"
+expect "attribution and format together" "attribution-trailer subject-format" "Add tabs${nl}${nl}Co-Authored-By: Claude"
 
 # --- usage --------------------------------------------------------------------
 
 status=0
-"$hook" >/dev/null 2>&1 || status=$?
-if ((status == 2)); then pass "no arguments"; else fail "no arguments" "  exit $status, want 2"; fi
+"${hook}" >/dev/null 2>&1 || status=$?
+if ((status == 2)); then pass "no arguments"; else fail "no arguments" "  exit ${status}, want 2"; fi
 status=0
-"$hook" a b >/dev/null 2>&1 || status=$?
-if ((status == 2)); then pass "two arguments"; else fail "two arguments" "  exit $status, want 2"; fi
-if [[ -x $here/../commit-msg ]]; then pass "hook is executable"; else fail "hook is executable" "  chmod +x .githooks/commit-msg"; fi
+"${hook}" a b >/dev/null 2>&1 || status=$?
+if ((status == 2)); then pass "two arguments"; else fail "two arguments" "  exit ${status}, want 2"; fi
+if [[ -x ${here}/../commit-msg ]]; then pass "hook is executable"; else fail "hook is executable" "  chmod +x .githooks/commit-msg"; fi
 
-if [[ $quiet != -q ]]; then
-  echo "# $passed passed, $failed failed"
+if [[ ${quiet} != -q ]]; then
+  echo "# ${passed} passed, ${failed} failed"
 fi
 ((failed == 0))

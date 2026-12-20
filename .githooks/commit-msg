@@ -49,11 +49,11 @@ report() {
 # lines. Trailing blank lines are left in: no check looks at them.
 read_message() {
   local line
-  while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line == '# ------------------------ >8 ------------------------' ]]; then
+  while IFS= read -r line || [[ -n ${line} ]]; do
+    if [[ ${line} == '# ------------------------ >8 ------------------------' ]]; then
       break
     fi
-    if [[ $line == '#'* ]]; then
+    if [[ ${line} == '#'* ]]; then
       continue
     fi
     lines+=("${line%"${line##*[![:space:]]}"}")
@@ -69,43 +69,33 @@ check_attribution() {
     lower=${line,,}
     # Only trailer keys ending in -by or -with, or keys that are attribution by
     # themselves, are looked at: "docs: update CLAUDE.md" is fine.
-    if [[ $lower =~ ^([a-z][a-z0-9-]*):[[:space:]]*(.*)$ ]]; then
+    if [[ ${lower} =~ ^([a-z][a-z0-9-]*):[[:space:]]*(.*)$ ]]; then
       key=${BASH_REMATCH[1]}
       value=${BASH_REMATCH[2]}
-      if [[ $key =~ $AI_TRAILER_KEY ]] ||
-        { [[ $key == *-by || $key == *-with ]] && [[ $value =~ $AI_WORD ]]; }; then
-        report attribution-trailer "AI attribution trailer: \"$line\""
+      if [[ ${key} =~ ${AI_TRAILER_KEY} ]] ||
+        { [[ ${key} == *-by || ${key} == *-with ]] && [[ ${value} =~ ${AI_WORD} ]]; }; then
+        report attribution-trailer "AI attribution trailer: \"${line}\""
       fi
     fi
-    if [[ $lower =~ $AI_PHRASE ]]; then
-      report attribution-phrase "AI attribution: \"$line\""
+    if [[ ${lower} =~ ${AI_PHRASE} ]]; then
+      report attribution-phrase "AI attribution: \"${line}\""
     fi
-    if [[ $lower =~ $AI_LINK ]]; then
-      report attribution-link "link to an AI tool: \"$line\""
+    if [[ ${lower} =~ ${AI_LINK} ]]; then
+      report attribution-link "link to an AI tool: \"${line}\""
     fi
-    if [[ $line == *"$ROBOT"* ]]; then
-      report attribution-emoji "robot emoji: \"$line\""
-    fi
-  done
-}
-
-is_type() {
-  local type
-  for type in "${TYPES[@]}"; do
-    if [[ $1 == "$type" ]]; then
-      return 0
+    if [[ ${line} == *"${ROBOT}"* ]]; then
+      report attribution-emoji "robot emoji: \"${line}\""
     fi
   done
-  return 1
 }
 
 check_subject() {
-  local subject=$1 type has_scope scope rest summary
+  local subject=$1 type has_scope scope rest summary known=no candidate
   if ((${#subject} > MAX_SUBJECT)); then
-    report subject-length "the subject has ${#subject} characters, at most $MAX_SUBJECT"
+    report subject-length "the subject has ${#subject} characters, at most ${MAX_SUBJECT}"
   fi
-  if [[ ! $subject =~ $SUBJECT_SHAPE ]]; then
-    report subject-format "\"$subject\" is not <type>[(<scope>)][!]: <summary>"
+  if [[ ! ${subject} =~ ${SUBJECT_SHAPE} ]]; then
+    report subject-format "\"${subject}\" is not <type>[(<scope>)][!]: <summary>"
     return
   fi
   type=${BASH_REMATCH[1]}
@@ -113,21 +103,26 @@ check_subject() {
   scope=${BASH_REMATCH[3]}
   breaking=${BASH_REMATCH[4]}
   rest=${BASH_REMATCH[5]}
-  if ! is_type "$type"; then
-    report subject-type "\"$type\" is not one of: ${TYPES[*]}"
+  for candidate in "${TYPES[@]}"; do
+    if [[ ${type} == "${candidate}" ]]; then
+      known=yes
+    fi
+  done
+  if [[ ${known} == no ]]; then
+    report subject-type "\"${type}\" is not one of: ${TYPES[*]}"
   fi
-  if [[ -n $has_scope && ! $scope =~ $SCOPE_SHAPE ]]; then
-    report subject-scope "the scope \"$scope\" must be lower-case words joined by hyphens"
+  if [[ -n ${has_scope} && ! ${scope} =~ ${SCOPE_SHAPE} ]]; then
+    report subject-scope "the scope \"${scope}\" must be lower-case words joined by hyphens"
   fi
-  if [[ ! $rest =~ ^\ [^[:space:]] ]]; then
+  if [[ ! ${rest} =~ ^\ [^[:space:]] ]]; then
     report subject-summary "the colon must be followed by one space and the summary"
     return
   fi
   summary=${rest:1}
-  if [[ $summary == [[:upper:]]* ]]; then
+  if [[ ${summary} == [[:upper:]]* ]]; then
     report subject-case "the summary must start in lower case"
   fi
-  if [[ $summary == *. ]]; then
+  if [[ ${summary} == *. ]]; then
     report subject-period "the summary must not end with a period"
   fi
 }
@@ -139,18 +134,18 @@ check_body() {
   fi
   for ((i = 1; i < ${#lines[@]}; i++)); do
     line=${lines[i]}
-    if [[ $line =~ $BREAKING_FOOTER ]]; then
+    if [[ ${line} =~ ${BREAKING_FOOTER} ]]; then
       has_footer=yes
     fi
-    if ((${#line} > MAX_BODY_LINE)) && [[ $line == *' '* ]] &&
-      [[ ! $line =~ $TRAILER && ! $line =~ $BREAKING_FOOTER ]]; then
-      report body-length "line $((i + 1)) has ${#line} characters, at most $MAX_BODY_LINE"
+    if ((${#line} > MAX_BODY_LINE)) && [[ ${line} == *' '* ]] &&
+      [[ ! ${line} =~ ${TRAILER} && ! ${line} =~ ${BREAKING_FOOTER} ]]; then
+      report body-length "line $((i + 1)) has ${#line} characters, at most ${MAX_BODY_LINE}"
     fi
   done
-  if [[ -n $breaking && -z $has_footer ]]; then
+  if [[ -n ${breaking} && -z ${has_footer} ]]; then
     report breaking-footer "\"!\" needs a \"BREAKING CHANGE: <what breaks>\" footer"
   fi
-  if [[ -z $breaking && -n $has_footer ]]; then
+  if [[ -z ${breaking} && -n ${has_footer} ]]; then
     report breaking-marker "a \"BREAKING CHANGE:\" footer needs \"!\" before the colon in the subject"
   fi
 }
@@ -165,7 +160,7 @@ main() {
     report empty "the message is empty"
   else
     check_attribution
-    if [[ ! ${lines[0]} =~ $GIT_GENERATED ]]; then
+    if [[ ! ${lines[0]} =~ ${GIT_GENERATED} ]]; then
       check_subject "${lines[0]}"
       check_body
     fi

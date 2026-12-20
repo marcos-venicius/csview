@@ -15,12 +15,12 @@ set -euo pipefail
 export LC_ALL=C.UTF-8
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-hook=$here/../commit-msg
-suite=$here/commit-msg.test.sh
+hook=${here}/../commit-msg
+suite=${here}/commit-msg.test.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-original=$(<"$hook")
+original=$(<"${hook}")
 finds=()
 replaces=()
 
@@ -34,13 +34,13 @@ add() {
 add_removals() {
   local text=$1 list=$2 sep=$3 item kept
   local -a items
-  IFS=$sep read -ra items <<<"$list"
+  IFS=${sep} read -ra items <<<"${list}"
   for item in "${items[@]}"; do
-    kept=$sep$list$sep
-    kept=${kept/"$sep$item$sep"/$sep}
-    kept=${kept#"$sep"}
-    kept=${kept%"$sep"}
-    add "$text" "${text/"$list"/"$kept"}"
+    kept=${sep}${list}${sep}
+    kept=${kept/"${sep}${item}${sep}"/${sep}}
+    kept=${kept#"${sep}"}
+    kept=${kept%"${sep}"}
+    add "${text}" "${text/"${list}"/"${kept}"}"
   done
 }
 
@@ -58,13 +58,9 @@ add_removals '[[:space:]]+(with|by|using)[[:space:]]+' 'with|by|using' '|'
 add_removals "readonly AI_LINK='claude\\.com/claude-code|claude\\.ai/code'" \
   'claude\.com/claude-code|claude\.ai/code' '|'
 
-# The rest, one block each: the text to find, then what replaces it.
-while IFS= read -r -d $'\x1e' block; do
-  [[ -n ${block//[[:space:]]/} ]] || continue
-  block=${block#$'\n'}
-  replace=${block#*$'\n'---- replace$'\n'}
-  add "${block%%$'\n'---- replace$'\n'*}" "${replace%$'\n'}"
-done < <(sed -e 's/^==== find$/\x1e/' -e '/^==== end$/d' <<'MUTANTS' | tail -c +2 && printf '\x1e'
+# The rest, one block each: the text to find, then what replaces it. Blocks are
+# read line by line into arrays, so empty lines (an empty replacement) survive.
+IFS= read -r -d '' spec <<'MUTANTS' || true
 ==== find
 export LC_ALL=C.UTF-8
 ---- replace
@@ -174,7 +170,7 @@ readonly ROBOT=$'\U1F916'
 ---- replace
 readonly ROBOT=$'\U1F917'
 ==== find
-while IFS= read -r line || [[ -n $line ]]; do
+while IFS= read -r line || [[ -n ${line} ]]; do
 ---- replace
 while IFS= read -r line; do
 ==== find
@@ -184,13 +180,13 @@ while IFS= read -r line; do
 >8 ------------------------' ]]; then
       continue
 ==== find
-if [[ $line == '#'* ]]; then
+if [[ ${line} == '#'* ]]; then
 ---- replace
 if false; then
 ==== find
     lines+=("${line%"${line##*[![:space:]]}"}")
 ---- replace
-    lines+=("$line")
+    lines+=("${line}")
 ==== find
 [[ -z ${lines[0]} ]]
 ---- replace
@@ -198,55 +194,55 @@ false
 ==== find
     lower=${line,,}
 ---- replace
-    lower=$line
+    lower=${line}
 ==== find
 ^([a-z][a-z0-9-]*):[[:space:]]*(.*)$
 ---- replace
 ^([a-z][a-z0-9-]*): (.*)$
 ==== find
-if [[ $key =~ $AI_TRAILER_KEY ]] ||
+if [[ ${key} =~ ${AI_TRAILER_KEY} ]] ||
 ---- replace
 if false ||
 ==== find
-[[ $key == *-by || $key == *-with ]]
+[[ ${key} == *-by || ${key} == *-with ]]
 ---- replace
-[[ $key == *-by ]]
+[[ ${key} == *-by ]]
 ==== find
-[[ $key == *-by || $key == *-with ]]
+[[ ${key} == *-by || ${key} == *-with ]]
 ---- replace
-[[ $key == *-with ]]
+[[ ${key} == *-with ]]
 ==== find
-[[ $key == *-by || $key == *-with ]]
+[[ ${key} == *-by || ${key} == *-with ]]
 ---- replace
 true
 ==== find
-&& [[ $value =~ $AI_WORD ]]; }
+&& [[ ${value} =~ ${AI_WORD} ]]; }
 ---- replace
 && true; }
 ==== find
-if [[ $lower =~ $AI_PHRASE ]]; then
+if [[ ${lower} =~ ${AI_PHRASE} ]]; then
 ---- replace
 if false; then
 ==== find
-if [[ $lower =~ $AI_LINK ]]; then
+if [[ ${lower} =~ ${AI_LINK} ]]; then
 ---- replace
 if false; then
 ==== find
-if [[ $line == *"$ROBOT"* ]]; then
+if [[ ${line} == *"${ROBOT}"* ]]; then
 ---- replace
 if false; then
 ==== find
-      return 0
+      known=yes
 ---- replace
-      return 1
+      known=no
 ==== find
-  done
-  return 1
-}
+known=no candidate
 ---- replace
-  done
-  return 0
-}
+known=yes candidate
+==== find
+[[ ${type} == "${candidate}" ]]
+---- replace
+[[ ${type} != "${candidate}" ]]
 ==== find
 ((${#subject} > MAX_SUBJECT))
 ---- replace
@@ -257,17 +253,17 @@ if false; then
 ---- replace
 <summary>"
 ==== find
-if ! is_type "$type"; then
+if [[ ${known} == no ]]; then
 ---- replace
-if is_type "$type"; then
+if [[ ${known} == yes ]]; then
 ==== find
 breaking=${BASH_REMATCH[4]}
 ---- replace
 breaking=''
 ==== find
-[[ -n $has_scope && ! $scope =~ $SCOPE_SHAPE ]]
+[[ -n ${has_scope} && ! ${scope} =~ ${SCOPE_SHAPE} ]]
 ---- replace
-[[ ! $scope =~ $SCOPE_SHAPE ]]
+[[ ! ${scope} =~ ${SCOPE_SHAPE} ]]
 ==== find
 ^\ [^[:space:]]
 ---- replace
@@ -280,13 +276,13 @@ one space and the summary"
 ==== find
 summary=${rest:1}
 ---- replace
-summary=$rest
+summary=${rest}
 ==== find
-if [[ $summary == [[:upper:]]* ]]; then
+if [[ ${summary} == [[:upper:]]* ]]; then
 ---- replace
 if false; then
 ==== find
-if [[ $summary == *. ]]; then
+if [[ ${summary} == *. ]]; then
 ---- replace
 if false; then
 ==== find
@@ -302,7 +298,7 @@ for ((i = 1; i < ${#lines[@]}; i++)); do
 ---- replace
 for ((i = 2; i < ${#lines[@]}; i++)); do
 ==== find
-if [[ $line =~ $BREAKING_FOOTER ]]; then
+if [[ ${line} =~ ${BREAKING_FOOTER} ]]; then
 ---- replace
 if false; then
 ==== find
@@ -310,23 +306,23 @@ if false; then
 ---- replace
 ((${#line} >= MAX_BODY_LINE))
 ==== find
-[[ $line == *' '* ]] &&
+[[ ${line} == *' '* ]] &&
 ---- replace
 true &&
 ==== find
-[[ ! $line =~ $TRAILER && ! $line =~ $BREAKING_FOOTER ]]
+[[ ! ${line} =~ ${TRAILER} && ! ${line} =~ ${BREAKING_FOOTER} ]]
 ---- replace
-[[ ! $line =~ $BREAKING_FOOTER ]]
+[[ ! ${line} =~ ${BREAKING_FOOTER} ]]
 ==== find
-[[ ! $line =~ $TRAILER && ! $line =~ $BREAKING_FOOTER ]]
+[[ ! ${line} =~ ${TRAILER} && ! ${line} =~ ${BREAKING_FOOTER} ]]
 ---- replace
-[[ ! $line =~ $TRAILER ]]
+[[ ! ${line} =~ ${TRAILER} ]]
 ==== find
-if [[ -n $breaking && -z $has_footer ]]; then
+if [[ -n ${breaking} && -z ${has_footer} ]]; then
 ---- replace
 if false; then
 ==== find
-if [[ -z $breaking && -n $has_footer ]]; then
+if [[ -z ${breaking} && -n ${has_footer} ]]; then
 ---- replace
 if false; then
 ==== find
@@ -352,7 +348,7 @@ if false; then
     :
     if
 ==== find
-if [[ ! ${lines[0]} =~ $GIT_GENERATED ]]; then
+if [[ ! ${lines[0]} =~ ${GIT_GENERATED} ]]; then
 ---- replace
 if true; then
 ==== find
@@ -381,9 +377,40 @@ if ((${#problems[@]} == 0)); then
   exit 0
 ==== end
 MUTANTS
-)
 
-if ! "$suite" -q; then
+mode=''
+find_lines=()
+replace_lines=()
+flush() {
+  local IFS=$'\n'
+  if [[ -n ${mode} ]]; then
+    add "${find_lines[*]}" "${replace_lines[*]}"
+  fi
+  find_lines=()
+  replace_lines=()
+}
+while IFS= read -r line; do
+  case ${line} in
+    '==== find')
+      flush
+      mode='find'
+      ;;
+    '---- replace') mode='replace' ;;
+    '==== end')
+      flush
+      mode=''
+      ;;
+    *)
+      if [[ ${mode} == find ]]; then
+        find_lines+=("${line}")
+      else
+        replace_lines+=("${line}")
+      fi
+      ;;
+  esac
+done <<<"${spec}"
+
+if ! "${suite}" -q; then
   echo "mutate: the suite fails on the hook as it is; fix that first" >&2
   exit 1
 fi
@@ -394,26 +421,26 @@ stale=()
 for i in "${!finds[@]}"; do
   find=${finds[i]}
   replace=${replaces[i]}
-  rest=${original//"$find"/}
+  rest=${original//"${find}"/}
   count=$(((${#original} - ${#rest}) / ${#find}))
   if ((count != 1)); then
-    stale+=("found $count times: $find")
+    stale+=("found ${count} times: ${find}")
     continue
   fi
-  printf '%s\n' "${original/"$find"/"$replace"}" >"$tmp/commit-msg"
-  chmod +x "$tmp/commit-msg"
-  if HOOK=$tmp/commit-msg "$suite" -q >/dev/null 2>&1; then
-    survived+=("$find  ->  $replace")
+  printf '%s\n' "${original/"${find}"/"${replace}"}" >"${tmp}/commit-msg"
+  chmod +x "${tmp}/commit-msg"
+  if HOOK=${tmp}/commit-msg "${suite}" -q >/dev/null 2>&1; then
+    survived+=("${find}  ->  ${replace}")
   else
     killed=$((killed + 1))
   fi
 done
 
-echo "mutate: ${#finds[@]} mutants, $killed killed, ${#survived[@]} survived, ${#stale[@]} stale"
+echo "mutate: ${#finds[@]} mutants, ${killed} killed, ${#survived[@]} survived, ${#stale[@]} stale"
 for s in "${survived[@]}"; do
-  printf 'survived:\n%s\n\n' "$s"
+  printf 'survived:\n%s\n\n' "${s}"
 done
 for s in "${stale[@]}"; do
-  printf 'stale (must occur exactly once):\n%s\n\n' "$s"
+  printf 'stale (must occur exactly once):\n%s\n\n' "${s}"
 done
 ((${#survived[@]} == 0 && ${#stale[@]} == 0))
