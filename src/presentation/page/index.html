@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en-US">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Only csview's own assets, and nothing that leaves the machine. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src csview:; style-src csview:; font-src csview:; img-src csview:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>csview</title>
+    <link rel="stylesheet" href="/style.css" />
+    <!-- Rust fills in the language, the theme, the interface text and the
+         shortcut table before serving this page (see protocol.rs). -->
+    <script type="application/json" id="strings">{}</script>
+    <script type="application/json" id="shortcuts">{}</script>
+    <script type="module" src="/dom/app.js"></script>
+  </head>
+  <body>
+    <nav id="tabs" data-i18n-label="tabs.label">
+      <div class="tab active"><span data-i18n="tabs.new_tab"></span></div>
+      <button class="icon" type="button" data-action="new_tab" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+      </button>
+    </nav>
+
+    <div id="toolbar" role="toolbar" data-i18n-label="toolbar.label">
+      <button class="icon" type="button" data-action="open">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 18V6a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v2" />
+          <path d="M3 18l2.4-6.6A2 2 0 0 1 7.3 10H21l-2.6 7.2A2 2 0 0 1 16.5 18.6H4z" />
+        </svg>
+      </button>
+      <button class="icon" type="button" data-action="save" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2z" />
+          <path d="M8 3v5h7V3M8 21v-7h8v7" />
+        </svg>
+      </button>
+      <span class="separator"></span>
+      <button class="icon" type="button" data-action="undo" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 14L4 9l5-5" />
+          <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+        </svg>
+      </button>
+      <button class="icon" type="button" data-action="redo" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M15 14l5-5-5-5" />
+          <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+        </svg>
+      </button>
+      <button class="icon end" type="button" data-action="settings" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" />
+          <circle cx="15" cy="6" r="2" />
+          <circle cx="9" cy="12" r="2" />
+          <circle cx="17" cy="18" r="2" />
+        </svg>
+      </button>
+    </div>
+
+    <main id="start">
+      <div class="drop">
+        <img src="/csview.svg" width="64" height="64" alt="" />
+        <!-- biome-ignore lint/a11y/useHeadingContent: app.js fills it from the translation files -->
+        <h1 data-i18n="start.heading"></h1>
+        <p data-i18n="start.formats"></p>
+        <button class="primary" type="button" data-action="open" data-label="action.open"></button>
+        <p class="faint" data-i18n="start.drop"></p>
+      </div>
+    </main>
+
+    <footer id="status"><span id="status-text" data-i18n="status.no_file"></span></footer>
+  </body>
+</html>

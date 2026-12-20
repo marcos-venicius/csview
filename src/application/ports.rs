@@ -13,6 +13,20 @@ impl ByteSource for Vec<u8> {
     }
 }
 
+/// A value kept on disk between runs, such as the settings.
+pub trait Store<T> {
+    /// The stored value, or the default when there is none or it cannot be
+    /// read.
+    fn load(&self) -> T;
+
+    /// Replaces the stored value.
+    ///
+    /// # Errors
+    ///
+    /// When the value cannot be written.
+    fn save(&self, value: &T) -> std::io::Result<()>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

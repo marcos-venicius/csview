@@ -1,0 +1,207 @@
+//! The `csview://` protocol, which serves the page and its assets from the
+//! binary. Nothing is read from disk and nothing else is reachable.
+
+use std::borrow::Cow;
+
+use super::{i18n, shortcuts};
+use crate::application::settings::{Language, Theme};
+
+/// The scheme the webview loads the page from.
+pub const SCHEME: &str = "csview";
+
+/// The address of `path` (which starts with `/`) on the protocol.
+#[must_use]
+pub fn url(path: &str) -> String {
+    format!("{SCHEME}://localhost{path}")
+}
+
+/// The page, before [`shell`] fills it in.
+const TEMPLATE: &str = include_str!("page/index.html");
+
+/// Every asset: its path, its content type and its bytes.
+const ASSETS: &[(&str, &str, &[u8])] = &[
+    ("/style.css", CSS, include_bytes!("page/style.css")),
+    ("/dom/app.js", JS, include_bytes!("page/dom/app.js")),
+    ("/lib/i18n.js", JS, include_bytes!("page/lib/i18n.js")),
+    ("/lib/keys.js", JS, include_bytes!("page/lib/keys.js")),
+    (
+        "/csview.svg",
+        "image/svg+xml",
+        include_bytes!("../../assets/csview.svg"),
+    ),
+    (
+        "/fonts/inter-latin.woff2",
+        WOFF2,
+        include_bytes!("page/fonts/inter-latin.woff2"),
+    ),
+    (
+        "/fonts/inter-latin-ext.woff2",
+        WOFF2,
+        include_bytes!("page/fonts/inter-latin-ext.woff2"),
+    ),
+    (
+        "/fonts/jetbrains-mono-latin.woff2",
+        WOFF2,
+        include_bytes!("page/fonts/jetbrains-mono-latin.woff2"),
+    ),
+    (
+        "/fonts/jetbrains-mono-latin-ext.woff2",
+        WOFF2,
+        include_bytes!("page/fonts/jetbrains-mono-latin-ext.woff2"),
+    ),
+];
+
+const HTML: &str = "text/html; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+const WOFF2: &str = "font/woff2";
+
+/// An answer to a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    /// The HTTP status.
+    pub status: u16,
+    /// The content type.
+    pub mime: &'static str,
+    /// The content.
+    pub body: Cow<'static, [u8]>,
+}
+
+/// The paths of every asset, for tests that compare them with the files.
+pub fn asset_paths() -> impl Iterator<Item = &'static str> {
+    ASSETS.iter().map(|(path, _, _)| *path)
+}
+
+/// The page for `language` and `theme`, with the interface text and the
+/// shortcut table in it, so it is complete before any script runs.
+#[must_use]
+pub fn shell(language: Language, theme: Theme) -> String {
+    let theme = theme
+        .attribute()
+        .map(|name| format!(" data-theme=\"{name}\""))
+        .unwrap_or_default();
+    TEMPLATE
+        .replacen(
+            "<html lang=\"en-US\">",
+            &format!("<html lang=\"{}\"{theme}>", language.tag()),
+            1,
+        )
+        .replacen(
+            "id=\"strings\">{}<",
+            &format!("id=\"strings\">{}<", script_safe(i18n::source(language))),
+            1,
+        )
+        .replacen(
+            "id=\"shortcuts\">{}<",
+            &format!("id=\"shortcuts\">{}<", script_safe(&shortcuts::json())),
+            1,
+        )
+}
+
+/// JSON that cannot end the `<script>` element holding it: every `<` is
+/// written as the escape `\u003c`, which only occurs inside JSON strings.
+fn script_safe(json: &str) -> String {
+    json.replace('<', "\\u003c")
+}
+
+/// The answer to a request for `path`: the page (`shell`) at the root, an
+/// asset, or 404.
+#[must_use]
+pub fn serve(path: &str, shell: &str) -> Response {
+    if path == "/" || path == "/index.html" {
+        return Response {
+            status: 200,
+            mime: HTML,
+            body: Cow::Owned(shell.as_bytes().to_vec()),
+        };
+    }
+    ASSETS.iter().find(|(asset, _, _)| *asset == path).map_or(
+        Response {
+            status: 404,
+            mime: "text/plain; charset=utf-8",
+            body: Cow::Borrowed(b"not found"),
+        },
+        |(_, mime, bytes)| Response {
+            status: 200,
+            mime,
+            body: Cow::Borrowed(bytes),
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn embedded_json(page: &str, id: &str) -> serde_json::Value {
+        let start = format!("id=\"{id}\">");
+        let from = page.find(&start).unwrap() + start.len();
+        let to = from + page[from..].find("</script>").unwrap();
+        serde_json::from_str(&page[from..to]).unwrap()
+    }
+
+    #[test]
+    fn urls() {
+        assert_eq!(url("/"), "csview://localhost/");
+        assert_eq!(url("/style.css"), "csview://localhost/style.css");
+    }
+
+    #[test]
+    fn the_shell_carries_language_theme_text_and_shortcuts() {
+        let page = shell(Language::PtBr, Theme::SerenoDark);
+        assert!(page.contains("<html lang=\"pt-BR\" data-theme=\"sereno-dark\">"));
+        assert_eq!(embedded_json(&page, "strings")["action.save"], "Salvar");
+        assert_eq!(
+            embedded_json(&page, "shortcuts")["open"],
+            serde_json::json!(["Ctrl+O"])
+        );
+    }
+
+    #[test]
+    fn the_system_theme_sets_no_attribute() {
+        let page = shell(Language::EnUs, Theme::System);
+        assert!(page.contains("<html lang=\"en-US\">"));
+        assert!(!page.contains("data-theme"));
+        assert_eq!(embedded_json(&page, "strings")["action.save"], "Save");
+    }
+
+    #[test]
+    fn json_cannot_close_its_script() {
+        assert_eq!(
+            script_safe(r#"{"a":"</script>"}"#),
+            r#"{"a":"\u003c/script>"}"#
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&script_safe(r#"{"a":"<b>"}"#)).unwrap();
+        assert_eq!(value["a"], "<b>");
+    }
+
+    #[test]
+    fn serves_the_page_at_the_root() {
+        for path in ["/", "/index.html"] {
+            let response = serve(path, "<p>page</p>");
+            assert_eq!(response.status, 200);
+            assert_eq!(response.mime, HTML);
+            assert_eq!(&*response.body, b"<p>page</p>");
+        }
+    }
+
+    #[test]
+    fn serves_assets_with_their_types() {
+        let response = serve("/style.css", "");
+        assert_eq!((response.status, response.mime), (200, CSS));
+        assert_eq!(&*response.body, include_bytes!("page/style.css"));
+        assert_eq!(serve("/dom/app.js", "").mime, JS);
+        assert_eq!(serve("/csview.svg", "").mime, "image/svg+xml");
+        assert_eq!(serve("/fonts/inter-latin.woff2", "").mime, WOFF2);
+    }
+
+    #[test]
+    fn anything_else_is_not_found() {
+        for path in ["/nope.js", "/../Cargo.toml", "/etc/passwd", ""] {
+            let response = serve(path, "page");
+            assert_eq!(response.status, 404, "{path}");
+            assert_eq!(&*response.body, b"not found");
+        }
+    }
+}

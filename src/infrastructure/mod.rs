@@ -5,4 +5,9 @@
 //!
 //! Only `main.rs` wires these in; no inner layer imports them.
 
+pub mod atomic_file;
 pub mod mapped_file;
+#[cfg(test)]
+mod test_support;
+pub mod toml_store;
+pub mod xdg;

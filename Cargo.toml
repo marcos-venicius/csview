@@ -16,6 +16,26 @@ csv-core = "0.1.13"
 encoding_rs = "0.8.44"
 # Maps the file into memory, so only the pages actually read are loaded.
 memmap2 = "0.9.12"
+# The settings and the window state are TOML files (FR-62); serde maps them
+# and the page's JSON messages onto plain structs instead of hand parsing.
+serde = { version = "1.0.229", features = ["derive"] }
+# The messages between Rust and the page, and the translation files.
+serde_json = "1.0.151"
+toml = "1.1.5"
+# The window and its event loop (NFR-01), the same as mark.
+tao = "0.37.0"
+# The webview inside the window, which draws the page (NFR-01, NFR-02).
+wry = "0.56.1"
+
+# fork and setsid, to hand the terminal back right away (FR-01).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.189"
+
+# Nothing new is compiled: tao already builds gtk on Linux. Declaring it gives
+# GTK's own window size (see presentation::window::restorable_size) and the
+# desktop's file chooser.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18.2"
 
 [lints.rust]
 unsafe_code = "deny"

@@ -1,0 +1,71 @@
+// Keyboard shortcuts as the shortcut table writes them ("Ctrl+Shift+Z"):
+// reading one, matching it against a key event, and showing it in a tooltip.
+
+const MODIFIERS = ["Ctrl", "Shift", "Alt"];
+
+/** Key names as the table writes them, from KeyboardEvent.key. */
+const NAMES = new Map([
+  ["Escape", "Esc"],
+  [" ", "Space"],
+  ["ArrowUp", "↑"],
+  ["ArrowDown", "↓"],
+  ["ArrowLeft", "←"],
+  ["ArrowRight", "→"],
+  ["PageUp", "PgUp"],
+  ["PageDown", "PgDn"],
+]);
+
+/**
+ * A combination such as "Ctrl+Shift+Z" or "Ctrl++".
+ * @param {string} combo
+ * @returns {{ctrl: boolean, shift: boolean, alt: boolean, key: string}}
+ */
+export function parse(combo) {
+  const parts = combo.split("+");
+  const held = new Set();
+  while (parts.length > 1 && MODIFIERS.includes(parts[0])) {
+    held.add(parts.shift());
+  }
+  const key = parts.join("+");
+  return {
+    ctrl: held.has("Ctrl"),
+    shift: held.has("Shift"),
+    alt: held.has("Alt"),
+    key: key.length === 1 ? key.toUpperCase() : key,
+  };
+}
+
+/**
+ * The key of an event, named as the table names it.
+ * @param {string} key KeyboardEvent.key
+ */
+export function keyName(key) {
+  if (NAMES.has(key)) {
+    return NAMES.get(key);
+  }
+  return key.length === 1 ? key.toUpperCase() : key;
+}
+
+/**
+ * Whether a key event is the combination.
+ * @param {{key: string, ctrlKey: boolean, shiftKey: boolean, altKey: boolean}} event
+ * @param {string} combo
+ */
+export function matches(event, combo) {
+  const wanted = parse(combo);
+  return (
+    event.ctrlKey === wanted.ctrl &&
+    event.shiftKey === wanted.shift &&
+    event.altKey === wanted.alt &&
+    keyName(event.key) === wanted.key
+  );
+}
+
+/**
+ * A button's tooltip: its label and, when it has any, its keys.
+ * @param {string} label
+ * @param {string[] | undefined} keys
+ */
+export function tooltip(label, keys) {
+  return keys && keys.length > 0 ? `${label} (${keys.join(" / ")})` : label;
+}

@@ -1,3 +1,11 @@
 //! The window, the webview, the messages between Rust and the page, and the
 //! page itself. It turns user input into application calls and application
 //! state into what the page shows; it holds no business logic.
+
+pub mod cli;
+pub mod i18n;
+pub mod ipc;
+pub mod protocol;
+pub mod shortcuts;
+#[cfg(target_os = "linux")]
+pub mod window;

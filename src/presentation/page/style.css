@@ -1,0 +1,313 @@
+/* Bundled so the interface looks the same everywhere (FR-59). The URLs are
+   relative to this stylesheet's own address. See fonts/README.md. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/inter-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113,
+    U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/inter-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113,
+    U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("fonts/jetbrains-mono-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* The Sereno palettes (FR-63), the same values as mark's, with the Helix
+   names beside them. Sereno Light is the floor; Sereno Dark is written twice,
+   once for the system asking for dark with no theme chosen and once for the
+   theme chosen outright, and the two blocks must stay identical (a test in
+   protocol.rs checks it). Nothing but colours lives in these blocks. */
+:root {
+  --bg: #f6f4f0; /* bg */
+  --line: #efeee8; /* line */
+  --panel: #ebe9e4; /* panel */
+  --strong: #e0ded8; /* panel to edge, halfway */
+  --edge: #d6d4cd; /* edge */
+  --ws: #cccbc3; /* ws */
+  --fg: #25292f; /* fg */
+  --soft: #44484e; /* punct */
+  --dim: #66635a; /* dim */
+  --accent: #184687; /* function */
+  --selection: #ccdff3; /* sel */
+  --warning: #986600; /* amber */
+  --shadow: 0 10px 32px rgba(37, 41, 47, 0.18);
+  --backdrop: rgba(37, 41, 47, 0.34);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #171a1d; /* bg */
+    --line: #1c2024; /* line */
+    --panel: #1d2125; /* panel */
+    --strong: #24292e; /* panel to edge, halfway */
+    --edge: #2c3136; /* edge */
+    --ws: #31363c; /* ws */
+    --fg: #dad7cf; /* fg */
+    --soft: #bab7af; /* punct */
+    --dim: #81878d; /* dim */
+    --accent: #9fcbfe; /* function */
+    --selection: #27364a; /* sel */
+    --warning: #e6b55d; /* amber */
+    --shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
+    --backdrop: rgba(23, 26, 29, 0.62);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="sereno-dark"] {
+  --bg: #171a1d; /* bg */
+  --line: #1c2024; /* line */
+  --panel: #1d2125; /* panel */
+  --strong: #24292e; /* panel to edge, halfway */
+  --edge: #2c3136; /* edge */
+  --ws: #31363c; /* ws */
+  --fg: #dad7cf; /* fg */
+  --soft: #bab7af; /* punct */
+  --dim: #81878d; /* dim */
+  --accent: #9fcbfe; /* function */
+  --selection: #27364a; /* sel */
+  --warning: #e6b55d; /* amber */
+  --shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
+  --backdrop: rgba(23, 26, 29, 0.62);
+  color-scheme: dark;
+}
+
+:root {
+  --sans:
+    "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "Noto Sans", sans-serif;
+  --mono:
+    "JetBrains Mono", ui-monospace, "SFMono-Regular", "Cascadia Mono", "Liberation Mono", Menlo,
+    Consolas, monospace;
+  font-size: 13px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  overflow: hidden;
+  user-select: none;
+}
+
+button {
+  font: inherit;
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--soft);
+  cursor: pointer;
+}
+
+.icon:disabled {
+  color: var(--ws);
+  cursor: default;
+}
+
+.icon:hover:not(:disabled) {
+  background: var(--strong);
+  color: var(--fg);
+}
+
+.icon svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Tab strip. */
+#tabs {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 6px 8px 0;
+  border-bottom: 1px solid var(--edge);
+  background: var(--line);
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 200px;
+  margin-bottom: -1px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 8px 8px 0 0;
+  color: var(--soft);
+}
+
+.tab.active {
+  border-color: var(--edge);
+  border-bottom-color: var(--bg);
+  background: var(--bg);
+  color: var(--fg);
+  font-weight: 500;
+}
+
+#tabs .icon {
+  margin-bottom: 3px;
+}
+
+/* Toolbar. */
+#toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--edge);
+}
+
+#toolbar .separator {
+  width: 1px;
+  height: 20px;
+  margin: 0 6px;
+  background: var(--edge);
+}
+
+#toolbar .end {
+  margin-left: auto;
+}
+
+/* Start screen. */
+#start {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-height: 0;
+  padding: 56px 24px;
+  overflow: auto;
+}
+
+#start .drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  max-width: 620px;
+  height: max-content;
+  padding: 40px 24px;
+  border: 2px dashed var(--ws);
+  border-radius: 14px;
+  text-align: center;
+}
+
+#start h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+#start p {
+  margin: 0;
+  color: var(--soft);
+  font-size: 14px;
+}
+
+#start p.faint {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+kbd {
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+/* Status bar. */
+#status {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  height: 30px;
+  padding: 0 12px;
+  border-top: 1px solid var(--edge);
+  background: var(--line);
+  color: var(--soft);
+  font-size: 12px;
+}

@@ -1,4 +1,72 @@
-//! The `csview` binary. It only wires the layers together; see the library
-//! crate for everything else.
+//! The `csview` binary. It only reads the command line and the settings and
+//! wires the layers together; see the library crate for everything else.
+//!
+//! Like `presentation::window`, it is left out of mutation testing and
+//! checked by running it.
 
-fn main() {}
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use csview::application::ports::Store;
+use csview::application::settings::{Language, Settings};
+use csview::application::state::State;
+use csview::infrastructure::toml_store::TomlStore;
+use csview::infrastructure::xdg;
+use csview::presentation::cli::{self, Command};
+use csview::presentation::i18n::Strings;
+use csview::presentation::window::{self, Launch};
+
+fn main() -> ExitCode {
+    let environment = |name: &str| std::env::var(name).ok();
+    let settings = xdg::config_dir(environment)
+        .map(|dir| TomlStore::<Settings>::new(dir.join("config.toml")).load())
+        .unwrap_or_default();
+    let language = settings.language_or(Language::from_environment(environment));
+    let strings = Strings::new(language);
+
+    let invocation = match cli::parse(std::env::args_os().skip(1), Path::is_file) {
+        Ok(Command::Help) => {
+            print!("{}", cli::usage(&strings));
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Version) => {
+            println!("csview {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Open(invocation)) => invocation,
+        Err(error) => {
+            eprintln!("csview: {}", error.message(&strings));
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if !invocation.foreground {
+        window::detach();
+    }
+
+    // Without a home folder there is nowhere to keep the window's size; it
+    // then lives only as long as the run.
+    let state_path = xdg::state_dir(environment)
+        .map_or_else(|| PathBuf::from("/dev/null"), |dir| dir.join("state.toml"));
+    let launch = Launch {
+        files: invocation
+            .files
+            .iter()
+            .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.clone()))
+            .collect(),
+        overrides: invocation.overrides,
+        language,
+        theme: settings.theme,
+        state: Box::new(TomlStore::<State>::new(state_path)),
+    };
+    match window::run(launch) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(reason) => {
+            eprintln!(
+                "csview: {}",
+                strings.fill("cli.error.window", &[("reason", &reason)])
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
