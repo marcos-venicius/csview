@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::i18n::Strings;
 use crate::application::document::ColumnProfile;
@@ -19,7 +19,7 @@ use crate::domain::types::{
 };
 
 /// One column's filter, as the page sends it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilterRequest {
     /// The column, from 0.
@@ -29,7 +29,7 @@ pub struct FilterRequest {
 }
 
 /// How a text condition compares, as the page names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TextRequest {
     /// Holds the text.
@@ -47,7 +47,7 @@ pub enum TextRequest {
 }
 
 /// How a number or a date compares, as the page names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum OrderRequest {
     /// `>`
@@ -67,7 +67,7 @@ pub enum OrderRequest {
 }
 
 /// A way of writing numbers and dates, as the page names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FormatRequest {
     /// "1.234,56" and day/month/year.
@@ -77,7 +77,7 @@ pub enum FormatRequest {
 }
 
 /// What a column's cells must be, as the page sends it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum RuleRequest {
     /// Keep these values, and the blank cells when `blanks`.
@@ -665,6 +665,19 @@ mod tests {
             text(Problem::Request(RequestError::NotANumber(9))),
             "The filter on  needs a number."
         );
+    }
+
+    #[test]
+    fn requests_go_back_as_they_came() {
+        let rule =
+            json!({"kind": "number", "order": "between", "value": "1", "to": "2", "format": null});
+        let sent = json!({ "column": 2, "rule": rule });
+        let request: FilterRequest = serde_json::from_value(sent.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), sent);
+        let values =
+            json!({ "column": 0, "rule": {"kind": "values", "values": ["a"], "blanks": false} });
+        let request: FilterRequest = serde_json::from_value(values.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), values);
     }
 
     #[test]

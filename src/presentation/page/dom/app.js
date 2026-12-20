@@ -6,6 +6,7 @@ import { numberFormat } from "../lib/format.js";
 import { translator } from "../lib/i18n.js";
 import { matches, tooltip } from "../lib/keys.js";
 import { cycle } from "../lib/tabs.js";
+import { ColumnMenu } from "./columnmenu.js";
 import { Grid } from "./grid.js";
 import { HelpScreen } from "./help.js";
 import { RecentList } from "./recent.js";
@@ -29,7 +30,13 @@ const strip = new TabStrip(t, send, () => grid.flush());
 const settings = new SettingsScreen(send);
 const help = new HelpScreen();
 const recent = new RecentList(t, send);
+const menu = new ColumnMenu(t, (value) => grid.count(value), send);
 help.draw(t, shortcutList);
+grid.openMenu = (column, header) => {
+  settings.hide();
+  help.hide();
+  menu.openFor(shown, grid.doc, column, header);
+};
 
 /** The id of the tab on screen: replies for any other are stale. */
 let shown = 0;
@@ -41,12 +48,19 @@ const actions = {
   close_tab: () => strip.close(strip.active),
   next_tab: () => strip.select(cycle(strip.active, strip.list.length, 1)),
   previous_tab: () => strip.select(cycle(strip.active, strip.list.length, -1)),
+  clear_filters: () => {
+    if (grid.doc?.filters.length) {
+      send({ type: "filter", tab: shown, filters: [] });
+    }
+  },
   settings: () => {
     help.hide();
+    menu.hide();
     settings.toggle();
   },
   help: () => {
     settings.hide();
+    menu.hide();
     help.toggle();
   },
 };
@@ -64,6 +78,7 @@ function showStart() {
   }
   document.getElementById("status").classList.remove("working");
   document.getElementById("status-text").textContent = t("status.no_file");
+  document.getElementById("clear-filters").disabled = true;
 }
 
 function translate() {
@@ -72,6 +87,9 @@ function translate() {
   }
   for (const element of document.querySelectorAll("[data-i18n-label]")) {
     element.setAttribute("aria-label", t(element.dataset.i18nLabel));
+  }
+  for (const element of document.querySelectorAll("[data-i18n-placeholder]")) {
+    element.placeholder = t(element.dataset.i18nPlaceholder);
   }
   for (const button of document.querySelectorAll("button[data-action]")) {
     const action = button.dataset.action;
@@ -101,7 +119,7 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("keydown", (event) => {
   for (const [action, run] of Object.entries(actions)) {
-    if ((settings.open || help.open) && !overModal.has(action)) {
+    if ((settings.open || help.open || menu.open) && !overModal.has(action)) {
       continue;
     }
     if ((shortcuts[action] ?? []).some((combo) => matches(event, combo))) {
@@ -123,6 +141,7 @@ window.csview = {
    * follow; one without shows the start screen.
    */
   show(tab) {
+    menu.hide();
     shown = tab.id;
     grid.reset(tab.id, tab.view);
     if (tab.file) {
@@ -135,7 +154,12 @@ window.csview = {
   document(tab, doc) {
     if (tab === shown) {
       grid.setDocument(doc);
+      document.getElementById("clear-filters").disabled = doc.filters.length === 0;
     }
+  },
+  /** The count of a column's values, for its menu (presentation/view.rs). */
+  values(tab, counts) {
+    menu.setCounts(tab, counts);
   },
   /** Rows the grid of tab `tab` asked for. */
   rows(tab, first, rows, numbers, generation) {
@@ -165,6 +189,7 @@ window.csview = {
   },
   /** The language changed: its tag and every text in it. */
   language(tag, texts) {
+    menu.hide();
     current = translator(texts);
     document.documentElement.lang = tag;
     grid.count = numberFormat(tag);

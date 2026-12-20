@@ -3,6 +3,7 @@
 //!
 //! Nothing here performs I/O, spawns threads or knows about the UI.
 
+pub mod collate;
 pub mod columns;
 pub mod detect;
 pub mod dialect;
@@ -12,3 +13,4 @@ pub mod options;
 pub mod records;
 pub mod rows;
 pub mod types;
+pub mod values;

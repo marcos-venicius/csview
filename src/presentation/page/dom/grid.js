@@ -3,6 +3,7 @@
 // rowcache, navigation, format), where it is tested; this file only applies
 // them to elements.
 
+import { ruleFor } from "../lib/filtermenu.js";
 import {
   cellReference,
   cellText,
@@ -54,6 +55,8 @@ export class Grid {
     this.send = send;
     this.frame = 0;
     this.report = 0;
+    /** Opens the menu of a column, under its header: set by app.js. */
+    this.openMenu = (_column, _header) => {};
     this.reported = "";
     this.reset(0, null);
     this.listen();
@@ -207,9 +210,7 @@ export class Grid {
     const header = $("header-inner");
     header.style.width = `${width}px`;
     header.style.transform = `translateX(${-left}px)`;
-    header.replaceChildren(
-      ...this.columnsShown(shown, (index) => this.title(this.doc.columns[index])),
-    );
+    header.replaceChildren(...this.columnsShown(shown, (index) => this.title(index)));
 
     const lines = [];
     const numbers = [];
@@ -255,17 +256,33 @@ export class Grid {
     this.reportView();
   }
 
-  /** A column's header: its title, after an icon when it has fixed options. */
-  title(column) {
-    const node = element("title", column.title);
+  /**
+   * A column's header: its title, after an icon when it has fixed options,
+   * and the button of its menu, which stands out while it is filtered.
+   */
+  title(index) {
+    const column = this.doc.columns[index];
+    const node = element("title");
     const label = optionsLabel(this.t, this.count, column);
     if (label) {
       const icon = element("options-icon");
       icon.title = label;
       icon.setAttribute("aria-label", label);
       icon.append($("options-icon").content.firstElementChild.cloneNode(true));
-      node.prepend(icon);
+      node.append(icon);
     }
+    node.append(element("title-text", column.title));
+    const filtered = ruleFor(this.doc.filters, index) !== undefined;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "menu-button";
+    button.classList.toggle("filtered", filtered);
+    const action = this.t(filtered ? "column.filtered" : "column.menu", { column: column.title });
+    button.title = action;
+    button.setAttribute("aria-label", action);
+    button.append($("filter-icon").content.firstElementChild.cloneNode(true));
+    button.addEventListener("click", () => this.openMenu(index, node));
+    node.append(button);
     return node;
   }
 

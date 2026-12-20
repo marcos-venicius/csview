@@ -1,16 +1,22 @@
 //! What the window keeps for each tab that holds a file: the document, where
 //! the user was in it, and what the page has been told about it.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::choices::{self, TypeChoice};
+use super::filters::{self, FilterRequest, Problem};
 use super::ipc::View;
-use super::view;
-use crate::application::document::{Document, Progress};
+use super::view::{self, Description};
+use crate::application::counting::{CountProgress, CountRequest, Counting};
+use crate::application::document::{ColumnProfile, Document, Progress};
 use crate::application::filtering::{FilterProgress, Filtering};
+use crate::application::settings::Language;
 use crate::application::tabs::Tabs;
 use crate::domain::filter::Matcher;
+use crate::domain::types::ColumnType;
 
 /// The most row requests kept waiting for indexing. The grid only asks for
 /// what is on screen and just below it, so older ones are no longer wanted.
@@ -30,9 +36,19 @@ pub struct Sheet {
     sent: Option<Sent>,
     /// The filter on the rows, while there is one.
     filter: Option<Filtering>,
+    /// The filters, as the page sent them.
+    filters: Vec<FilterRequest>,
+    /// The types the user chose, by column.
+    choices: BTreeMap<usize, TypeChoice>,
     /// Counts the changes of filter, so that the page can tell the rows of
     /// the filter on screen from those of one it no longer shows.
     generation: u64,
+    /// Counts the changes of type.
+    revision: u64,
+    /// The count of a column's values, while the column menu wants it.
+    counting: Option<Counting>,
+    /// How far the count had got when the page was last told.
+    counted: Option<CountProgress>,
 }
 
 /// What the page was told of the sheet.
@@ -41,6 +57,7 @@ struct Sent {
     progress: Progress,
     filter: Option<FilterProgress>,
     generation: u64,
+    revision: u64,
 }
 
 /// Rows for the grid: their cells, and their numbers in the file (from 0)
@@ -63,7 +80,12 @@ impl Sheet {
             view: None,
             sent: None,
             filter: None,
+            filters: Vec::new(),
+            choices: BTreeMap::new(),
             generation: 0,
+            revision: 0,
+            counting: None,
+            counted: None,
         }
     }
 
@@ -100,35 +122,154 @@ impl Sheet {
             progress: self.document.progress(),
             filter: self.filter.as_ref().map(Filtering::progress),
             generation: self.generation,
+            revision: self.revision,
         };
         if self.sent == Some(sent) {
             return None;
         }
         self.sent = Some(sent);
-        Some(view::document(
-            self.document.dialect(),
-            self.document.header(),
-            &sent.progress,
-            self.document.profiles(),
-            sent.filter.as_ref(),
-            sent.generation,
-        ))
+        let profiles = self.profiles();
+        Some(view::document(&Description {
+            dialect: self.document.dialect(),
+            header: self.document.header(),
+            progress: &sent.progress,
+            found: self.document.profiles(),
+            profiles: profiles.as_deref(),
+            choices: &self.choices,
+            filter: sent.filter.as_ref(),
+            filters: &self.filters,
+            generation: sent.generation,
+        }))
     }
 
-    /// Whether indexing, the column scan or the filter is still going on,
-    /// as far as the page was told.
+    /// The columns' profiles, with the types the user chose: `None` until
+    /// the file has been looked at.
+    #[must_use]
+    pub fn profiles(&self) -> Option<Vec<ColumnProfile>> {
+        choices::effective(self.document.profiles(), &self.choices)
+    }
+
+    /// Whether indexing, the column scan, the filter or a count of values
+    /// is still going on, as far as the page was told.
     #[must_use]
     pub fn working(&self) -> bool {
         self.sent.is_some_and(|sent| {
             !sent.progress.complete
                 || !sent.progress.profile_complete
                 || sent.filter.is_some_and(|filter| !filter.complete)
-        })
+        }) || self.counted.is_some_and(|counted| !counted.complete)
+    }
+
+    /// Filters the rows as `requests` say, a column's numbers and dates read
+    /// in its format, or an ambiguous one as `language` writes. Nothing
+    /// changes when they cannot be: the problem says why.
+    ///
+    /// # Errors
+    ///
+    /// When a request cannot be read, or a regular expression is not valid.
+    pub fn apply(
+        &mut self,
+        requests: Vec<FilterRequest>,
+        language: Language,
+    ) -> Result<(), Problem> {
+        let matcher = self.matcher(requests.clone(), language)?;
+        self.set_filter(matcher);
+        self.filters = requests;
+        Ok(())
+    }
+
+    /// Reads the values of `column` as `choice` says, or as found in the
+    /// file with `None`. The filters on the column run again, read the new
+    /// way; when they cannot be, nothing changes and the problem says why.
+    ///
+    /// # Errors
+    ///
+    /// When a filter on the column cannot be read the new way.
+    pub fn choose_type(
+        &mut self,
+        column: usize,
+        choice: Option<TypeChoice>,
+        language: Language,
+    ) -> Result<(), Problem> {
+        let previous = match choice {
+            Some(choice) => self.choices.insert(column, choice),
+            None => self.choices.remove(&column),
+        };
+        if self.filters.iter().any(|filter| filter.column == column)
+            && let Err(problem) = self.apply(self.filters.clone(), language)
+        {
+            match previous {
+                Some(previous) => self.choices.insert(column, previous),
+                None => self.choices.remove(&column),
+            };
+            return Err(problem);
+        }
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Starts counting the values of `column` in the rows that pass the
+    /// other columns' filters, listed in the column's order, or stops the
+    /// count with `None`.
+    pub fn count_values(&mut self, column: Option<usize>, language: Language) {
+        self.counting = None;
+        self.counted = None;
+        let Some(column) = column else {
+            return;
+        };
+        let others = self
+            .filters
+            .iter()
+            .filter(|filter| filter.column != column)
+            .cloned()
+            .collect();
+        // The filters in place could all be read, so the others can be.
+        let matcher = self.matcher(others, language).ok().flatten();
+        let kind = self
+            .profiles()
+            .and_then(|profiles| profiles.get(column).map(|profile| profile.kind))
+            .unwrap_or(ColumnType::Text);
+        self.counting = Some(self.document.count_values(CountRequest {
+            column,
+            matcher,
+            collation: choices::collation(kind, language),
+        }));
+    }
+
+    /// The count of values, when it moved on since the page was last told,
+    /// as [`view::values`] makes it.
+    pub fn update_values(&mut self) -> Option<Value> {
+        let counting = self.counting.as_ref()?;
+        let progress = counting.progress();
+        if self.counted == Some(progress) {
+            return None;
+        }
+        self.counted = Some(progress);
+        Some(view::values(
+            counting.column(),
+            &progress,
+            self.document.progress().bytes_total,
+            counting.counts(),
+        ))
+    }
+
+    fn matcher(
+        &self,
+        requests: Vec<FilterRequest>,
+        language: Language,
+    ) -> Result<Option<Matcher>, Problem> {
+        let profiles = self.profiles();
+        filters::matcher(
+            requests,
+            profiles.as_deref(),
+            language,
+            self.document.dialect().encoding,
+        )
     }
 
     /// Filters the rows with `matcher`, or shows them all with `None`. The
     /// filter shown so far stops at once.
-    pub fn set_filter(&mut self, matcher: Option<Matcher>) {
+    fn set_filter(&mut self, matcher: Option<Matcher>) {
         self.filter = None;
         self.filter = matcher.map(|matcher| self.document.filter(matcher));
         self.generation += 1;
@@ -259,6 +400,7 @@ mod tests {
             progress: sheet.document.progress(),
             filter: sheet.filter.as_ref().map(Filtering::progress),
             generation: sheet.generation,
+            revision: sheet.revision,
         };
         change(&mut sent);
         sent
@@ -360,6 +502,205 @@ mod tests {
             Some(Some(vec![0, 1]))
         );
         assert_eq!(sheet.rows(5, 2).map(|rows| rows.cells), Some(vec![]));
+    }
+
+    fn requests(value: Value) -> Vec<FilterRequest> {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// The first field of every row the sheet shows.
+    fn shown(sheet: &Sheet) -> Vec<String> {
+        filtered_if_any(sheet);
+        let rows = sheet.rows(0, 100).expect("the rows");
+        rows.cells.into_iter().map(|row| row[0].clone()).collect()
+    }
+
+    fn filtered_if_any(sheet: &Sheet) {
+        if sheet.filter.is_some() {
+            filtered(sheet);
+        }
+    }
+
+    #[test]
+    fn applies_filters_the_page_sends() {
+        use crate::application::settings::Language::PtBr;
+        let mut sheet = sheet("a.csv", b"id,price\n1,\"1,5\"\n2,10\n3,\"2,5\"\n");
+        indexed(&sheet);
+        let more =
+            json!([{ "column": 1, "rule": { "kind": "number", "order": "gt", "value": "2" } }]);
+        assert_eq!(sheet.apply(requests(more.clone()), PtBr), Ok(()));
+        assert_eq!(shown(&sheet), ["2", "3"]);
+        assert_eq!(sheet.generation(), 1);
+        let description = sheet.update().unwrap();
+        assert_eq!(description["filters"][0]["rule"]["value"], "2");
+
+        let bad = json!([{ "column": 1, "rule": { "kind": "regex", "pattern": "(", "sensitive": false } }]);
+        assert!(sheet.apply(requests(bad), PtBr).is_err());
+        assert_eq!(sheet.generation(), 1, "the filter in place stays");
+        assert_eq!(sheet.update(), None);
+
+        assert_eq!(sheet.apply(vec![], PtBr), Ok(()));
+        assert_eq!(shown(&sheet), ["1", "2", "3"]);
+        assert_eq!(sheet.update().unwrap()["filters"], json!([]));
+    }
+
+    #[test]
+    fn a_chosen_type_reads_the_filters_again() {
+        use super::super::choices::KindRequest;
+        use super::super::filters::FormatRequest;
+        use crate::application::settings::Language::PtBr;
+        // Read the Brazilian way, "1.5" is fifteen; the American way, one and a half.
+        let mut sheet = sheet("a.csv", b"id,n,m\n1,1.5,x\n2,3,y\n");
+        indexed(&sheet);
+        let below =
+            json!([{ "column": 1, "rule": { "kind": "number", "order": "lt", "value": "2" } }]);
+        sheet.apply(requests(below), PtBr).unwrap();
+        assert_eq!(shown(&sheet), ["1"], "found American");
+        sheet.update();
+
+        let brazilian = TypeChoice {
+            kind: KindRequest::Number,
+            format: FormatRequest::Brazilian,
+        };
+        assert_eq!(sheet.choose_type(1, Some(brazilian), PtBr), Ok(()));
+        assert_eq!(sheet.generation(), 2, "the filter on the column ran again");
+        assert_eq!(shown(&sheet), Vec::<String>::new());
+        let description = sheet.update().unwrap();
+        assert_eq!(description["columns"][1]["chosen"], true);
+        assert_eq!(description["columns"][1]["format"], "brazilian");
+
+        let text = TypeChoice {
+            kind: KindRequest::Text,
+            format: FormatRequest::Brazilian,
+        };
+        assert_eq!(sheet.choose_type(2, Some(text), PtBr), Ok(()));
+        assert_eq!(sheet.generation(), 2, "no filter on that column");
+        assert_eq!(sheet.update().unwrap()["columns"][2]["chosen"], true);
+
+        assert_eq!(sheet.choose_type(1, None, PtBr), Ok(()));
+        assert_eq!(shown(&sheet), ["1"]);
+        assert_eq!(sheet.update().unwrap()["columns"][1]["chosen"], false);
+    }
+
+    #[test]
+    fn a_type_the_filters_cannot_be_read_in_is_refused() {
+        use super::super::choices::KindRequest;
+        use super::super::filters::FormatRequest;
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"id,n\n1,1\n");
+        indexed(&sheet);
+        let american = TypeChoice {
+            kind: KindRequest::Number,
+            format: FormatRequest::American,
+        };
+        sheet.choose_type(1, Some(american), EnUs).unwrap();
+        let after = json!([{ "column": 1, "rule": { "kind": "number", "order": "gt", "value": "1,000.5" } }]);
+        sheet.apply(requests(after), EnUs).unwrap();
+        sheet.update();
+        let brazilian = TypeChoice {
+            format: FormatRequest::Brazilian,
+            ..american
+        };
+        assert!(sheet.choose_type(1, Some(brazilian), EnUs).is_err());
+        assert_eq!(
+            sheet.choices.get(&1),
+            Some(&american),
+            "the choice in place stays"
+        );
+        assert_eq!(sheet.update(), None);
+        // With no choice before, none stays.
+        sheet.choose_type(1, None, EnUs).unwrap();
+        assert!(sheet.choose_type(1, Some(brazilian), EnUs).is_err());
+        assert_eq!(sheet.choices.get(&1), None);
+    }
+
+    /// Waits for the sheet's count of values to finish, and gives what the
+    /// page is then told.
+    fn counted(sheet: &mut Sheet) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(values) = sheet.update_values()
+                && values["complete"] == true
+            {
+                return values;
+            }
+            assert!(Instant::now() < deadline, "the count never finished");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn counts_values_in_the_rows_the_other_filters_leave() {
+        use crate::application::settings::Language::PtBr;
+        let mut sheet = sheet("a.csv", b"uf,n\nSP,10\nRJ,9\nSP,\nMG,1.000\n");
+        indexed(&sheet);
+        assert_eq!(sheet.update_values(), None, "nothing counted yet");
+        sheet.count_values(Some(1), PtBr);
+        let values = counted(&mut sheet);
+        assert_eq!(values["column"], 1);
+        assert_eq!(values["values"], json!([["9", 1], ["10", 1], ["1.000", 1]]));
+        assert_eq!(values["blanks"], 1);
+        assert_eq!(sheet.update_values(), None, "told once");
+        assert!(!sheet.working());
+
+        let filters = json!([
+            { "column": 0, "rule": { "kind": "values", "values": ["SP"], "blanks": false } },
+            { "column": 1, "rule": { "kind": "not-empty" } },
+        ]);
+        sheet.apply(requests(filters), PtBr).unwrap();
+        sheet.count_values(Some(0), PtBr);
+        let values = counted(&mut sheet);
+        assert_eq!(values["values"], json!([["MG", 1], ["RJ", 1], ["SP", 1]]));
+        sheet.count_values(Some(1), PtBr);
+        let values = counted(&mut sheet);
+        assert_eq!(values["values"], json!([["10", 1]]));
+        assert_eq!(values["blanks"], 1);
+
+        sheet.count_values(None, PtBr);
+        assert_eq!(sheet.update_values(), None);
+    }
+
+    #[test]
+    fn a_count_going_on_is_work() {
+        use crate::application::settings::Language::PtBr;
+        let mut sheet = sheet("a.csv", b"id\n1\n");
+        indexed(&sheet);
+        sheet.update();
+        sheet.count_values(Some(0), PtBr);
+        sheet.counted = Some(CountProgress {
+            scanned: 0,
+            complete: false,
+        });
+        assert!(sheet.working());
+        counted(&mut sheet);
+        assert!(!sheet.working());
+    }
+
+    #[test]
+    fn a_column_s_values_in_its_order() {
+        use super::super::choices::KindRequest;
+        use super::super::filters::FormatRequest;
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"n\nb\n10\n9\n");
+        indexed(&sheet);
+        sheet.count_values(Some(0), EnUs);
+        assert_eq!(
+            counted(&mut sheet)["values"],
+            json!([["10", 1], ["9", 1], ["b", 1]])
+        );
+        let number = TypeChoice {
+            kind: KindRequest::Number,
+            format: FormatRequest::American,
+        };
+        sheet.choose_type(0, Some(number), EnUs).unwrap();
+        sheet.count_values(Some(0), EnUs);
+        assert_eq!(
+            counted(&mut sheet)["values"],
+            json!([["9", 1], ["10", 1], ["b", 1]])
+        );
+        // A column past those found holds text.
+        sheet.count_values(Some(5), EnUs);
+        assert_eq!(counted(&mut sheet)["blanks"], 3);
     }
 
     #[test]

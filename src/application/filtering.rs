@@ -2,15 +2,13 @@
 //! the rows found so far can be shown while the scan goes on, and dropping
 //! the run cancels it, as a change of filter does.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 use std::thread::{self, JoinHandle};
 
 use super::ports::ByteSource;
+use super::scan::{Scan, Step};
 use crate::domain::dialect::Dialect;
 use crate::domain::filter::Matcher;
-use crate::domain::index::STRIDE;
-use crate::domain::records::RecordReader;
 use crate::domain::rows::RowSet;
 
 /// How far a filter run has got.
@@ -35,22 +33,14 @@ pub struct Filtering {
 #[derive(Debug)]
 struct Shared {
     rows: RwLock<RowSet>,
-    /// Where the data starts: after the byte order mark, if any.
-    data_start: usize,
-    /// How far the scan has got: an offset in the file.
-    scanned: AtomicUsize,
-    complete: AtomicBool,
-    cancel: AtomicBool,
+    scan: Scan,
 }
 
 impl Shared {
     fn new(data_start: usize) -> Self {
         Self {
             rows: RwLock::new(RowSet::new()),
-            data_start,
-            scanned: AtomicUsize::new(data_start),
-            complete: AtomicBool::new(false),
-            cancel: AtomicBool::new(false),
+            scan: Scan::new(data_start),
         }
     }
 }
@@ -75,10 +65,10 @@ impl Filtering {
     #[must_use]
     pub fn progress(&self) -> FilterProgress {
         // Read before the rows, so the rows are never fewer than complete says.
-        let complete = self.shared.complete.load(Ordering::Acquire);
+        let complete = self.shared.scan.is_complete();
         FilterProgress {
             found: self.rows().count(),
-            scanned: self.shared.scanned.load(Ordering::Relaxed) - self.shared.data_start,
+            scanned: self.shared.scan.scanned(),
             complete,
         }
     }
@@ -89,12 +79,12 @@ impl Filtering {
     /// later.
     #[must_use]
     pub fn runs(&self, first: usize, count: usize) -> Option<Vec<(usize, usize)>> {
-        let complete = self.shared.complete.load(Ordering::Acquire);
+        let complete = self.shared.scan.is_complete();
         let rows = self.rows();
         (complete || rows.count() >= first + count).then(|| rows.runs(first, count))
     }
 
-    fn rows(&self) -> std::sync::RwLockReadGuard<'_, RowSet> {
+    fn rows(&self) -> RwLockReadGuard<'_, RowSet> {
         self.shared
             .rows
             .read()
@@ -104,7 +94,7 @@ impl Filtering {
 
 impl Drop for Filtering {
     fn drop(&mut self) {
-        self.shared.cancel.store(true, Ordering::Relaxed);
+        self.shared.scan.cancel();
         if let Some(worker) = self.worker.take() {
             // A panic in the worker has nothing left to report to.
             worker.join().ok();
@@ -112,44 +102,22 @@ impl Drop for Filtering {
     }
 }
 
-/// Looks through every data record of `bytes`, a [`STRIDE`] at a time, and
-/// keeps the rows that pass `matcher`, until the end or until cancelled.
+/// Keeps the rows of `bytes` that pass `matcher`, a batch at a time.
 fn scan(bytes: &[u8], dialect: Dialect, matcher: &Matcher, shared: &Shared) {
-    let data_start = shared.data_start;
-    let mut reader = RecordReader::new(bytes, data_start, dialect.delimiter);
-    if dialect.has_header {
-        reader.skip();
-    }
-    let mut row = 0;
-    let mut found = Vec::with_capacity(STRIDE);
-    loop {
-        if shared.cancel.load(Ordering::Relaxed) {
-            return;
-        }
-        found.clear();
-        let batch = std::iter::from_fn(|| {
-            let span = reader.read()?;
+    let mut found = Vec::new();
+    shared.scan.run(bytes, dialect, |step| match step {
+        Step::Record(row, reader) => {
             if matcher.passes(|column| reader.fields().nth(column).unwrap_or_default()) {
                 found.push(row);
             }
-            row += 1;
-            Some(span.end)
-        });
-        let (read, end) = batch
-            .take(STRIDE)
-            .fold((0, data_start), |(read, _), end| (read + 1, end));
-        let mut rows = shared.rows.write().unwrap_or_else(PoisonError::into_inner);
-        for &row in &found {
-            rows.push(row);
         }
-        drop(rows);
-        if read < STRIDE {
-            shared.scanned.store(bytes.len(), Ordering::Relaxed);
-            shared.complete.store(true, Ordering::Release);
-            return;
+        Step::Batch { .. } => {
+            let mut rows = shared.rows.write().unwrap_or_else(PoisonError::into_inner);
+            for row in found.drain(..) {
+                rows.push(row);
+            }
         }
-        shared.scanned.store(end, Ordering::Relaxed);
-    }
+    });
 }
 
 #[cfg(test)]
@@ -160,6 +128,7 @@ mod tests {
     use super::*;
     use crate::domain::dialect::Encoding;
     use crate::domain::filter::{Filter, Rule, TextTest};
+    use crate::domain::index::STRIDE;
 
     const fn dialect(has_header: bool) -> Dialect {
         Dialect {
@@ -207,11 +176,7 @@ mod tests {
             &containing(0, "ana"),
         );
         assert_eq!(found(&shared), [(0, 1), (2, 2)]);
-        assert!(shared.complete.load(Ordering::Relaxed));
-        assert_eq!(
-            shared.scanned.load(Ordering::Relaxed),
-            "name\nAna\nBob\nAnabel\n\nana\n".len()
-        );
+        assert!(shared.scan.is_complete());
     }
 
     #[test]
@@ -236,11 +201,11 @@ mod tests {
         assert_eq!(rows.count(), STRIDE + 1);
         assert_eq!(rows.runs(STRIDE, 1), [(STRIDE * 2 + 1, 1)]);
         drop(rows);
-        assert_eq!(shared.scanned.load(Ordering::Relaxed), text.len());
+        assert_eq!(shared.scan.scanned(), text.len());
         // A file of a whole number of strides ends too.
         let text = parity(STRIDE);
         let shared = scanned(&text, true, &containing(1, "even"));
-        assert!(shared.complete.load(Ordering::Relaxed));
+        assert!(shared.scan.is_complete());
         assert_eq!(found(&shared).len(), STRIDE / 2);
     }
 
@@ -258,7 +223,7 @@ mod tests {
             &shared,
         );
         assert_eq!(found(&shared), [(0, 1)]);
-        assert_eq!(shared.scanned.load(Ordering::Relaxed), 7);
+        assert_eq!(shared.scan.scanned(), 4);
     }
 
     #[test]
@@ -294,7 +259,7 @@ mod tests {
         drop(filtering);
         // The worker's own reference is gone only once it has stopped.
         assert_eq!(Arc::strong_count(&shared), 1);
-        assert!(!shared.complete.load(Ordering::Relaxed));
+        assert!(!shared.scan.is_complete());
         assert!(
             shared
                 .rows
@@ -308,7 +273,7 @@ mod tests {
     #[test]
     fn stops_when_cancelled() {
         let shared = Shared::new(0);
-        shared.cancel.store(true, Ordering::Relaxed);
+        shared.scan.cancel();
         scan(
             parity(10).as_bytes(),
             dialect(true),
@@ -316,8 +281,8 @@ mod tests {
             &shared,
         );
         assert_eq!(found(&shared), []);
-        assert!(!shared.complete.load(Ordering::Relaxed));
-        assert_eq!(shared.scanned.load(Ordering::Relaxed), 0);
+        assert!(!shared.scan.is_complete());
+        assert_eq!(shared.scan.scanned(), 0);
     }
 
     fn finished(filtering: &Filtering) -> FilterProgress {
@@ -364,7 +329,7 @@ mod tests {
         assert_eq!(filtering.runs(0, 1), Some(vec![(7, 1)]));
         assert_eq!(filtering.runs(0, 2), None);
         assert_eq!(filtering.runs(1, 1), None);
-        filtering.shared.complete.store(true, Ordering::Release);
+        filtering.shared.scan.run(b"", dialect(false), |_| {});
         assert_eq!(filtering.runs(0, 2), Some(vec![(7, 1)]));
         assert_eq!(filtering.progress().found, 1);
     }

@@ -636,18 +636,28 @@ kbd {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
+/* The icon of fixed options, the title and the button of the column menu,
+   in a row: the title shrinks, the button stays in reach. */
 .title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
   color: var(--fg);
   font-weight: 600;
-  line-height: 31px;
+}
+
+.title-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Before the title of a column with fixed options. */
 .options-icon {
-  display: inline-block;
-  margin-right: 4px;
+  flex: none;
   color: var(--dim);
-  vertical-align: -2px;
 }
 
 .options-icon svg {
@@ -659,6 +669,45 @@ kbd {
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* Opens the column menu; filled in while the column is filtered (FR-24). */
+.menu-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.menu-button:hover {
+  background: var(--strong);
+  color: var(--fg);
+}
+
+.menu-button.filtered {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.menu-button svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.menu-button.filtered svg {
+  fill: currentColor;
 }
 
 .number {
@@ -933,6 +982,12 @@ body[data-dragging] #grid::after {
   text-decoration: underline;
 }
 
+.link:disabled {
+  color: var(--dim);
+  text-decoration: none;
+  cursor: default;
+}
+
 #recent-list {
   margin: 0;
   padding: 0;
@@ -988,4 +1043,194 @@ body[data-dragging] #grid::after {
   align-self: center;
   color: var(--dim);
   font-size: 12px;
+}
+
+/* The column menu: a popover under a column's header, over a clear layer
+   that closes it when clicked. */
+.modal.clear {
+  display: block;
+  background: transparent;
+}
+
+.modal.clear[hidden] {
+  display: none;
+}
+
+.popover {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 320px;
+  max-height: calc(100vh - 8px);
+  padding: 14px 14px 0;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+#menu-title {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-type {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 10px;
+  align-items: center;
+  color: var(--soft);
+}
+
+#menu-format {
+  grid-column: 2;
+}
+
+.popover select,
+.popover input[type="text"],
+.popover input[type="search"] {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.popover input:focus-visible,
+.popover select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.popover input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 2px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+}
+
+.segment {
+  height: 26px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--soft);
+  cursor: pointer;
+}
+
+.segment[aria-selected="true"] {
+  background: var(--selection);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+#menu-values,
+#menu-condition {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+#menu-values[hidden],
+#menu-condition[hidden],
+#condition-case[hidden] {
+  display: none;
+}
+
+.values-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.popover .faint {
+  margin: 0;
+}
+
+.popover .faint:empty {
+  display: none;
+}
+
+#values-list {
+  min-height: 0;
+  max-height: 240px;
+  margin: 0;
+  padding: 4px 0;
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  list-style: none;
+}
+
+#values-list:empty {
+  display: none;
+}
+
+#values-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+#values-list label:hover {
+  background: var(--panel);
+}
+
+#values-list .value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#values-list .blanks .value {
+  color: var(--dim);
+  font-style: italic;
+}
+
+#values-list .count {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.popover footer {
+  margin: 0 -14px;
+  padding: 10px 14px;
+}
+
+.popover .buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.popover .primary,
+.secondary {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.secondary {
+  border: 1px solid var(--edge);
+  background: none;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.secondary:hover {
+  background: var(--panel);
 }

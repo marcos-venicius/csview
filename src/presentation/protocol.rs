@@ -22,6 +22,11 @@ const TEMPLATE: &str = include_str!("page/index.html");
 const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/style.css", CSS, include_bytes!("page/style.css")),
     ("/dom/app.js", JS, include_bytes!("page/dom/app.js")),
+    (
+        "/dom/columnmenu.js",
+        JS,
+        include_bytes!("page/dom/columnmenu.js"),
+    ),
     ("/dom/grid.js", JS, include_bytes!("page/dom/grid.js")),
     ("/dom/help.js", JS, include_bytes!("page/dom/help.js")),
     ("/dom/modal.js", JS, include_bytes!("page/dom/modal.js")),
@@ -32,6 +37,11 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("page/dom/settings.js"),
     ),
     ("/dom/tabs.js", JS, include_bytes!("page/dom/tabs.js")),
+    (
+        "/lib/filtermenu.js",
+        JS,
+        include_bytes!("page/lib/filtermenu.js"),
+    ),
     ("/lib/format.js", JS, include_bytes!("page/lib/format.js")),
     ("/lib/i18n.js", JS, include_bytes!("page/lib/i18n.js")),
     ("/lib/keys.js", JS, include_bytes!("page/lib/keys.js")),

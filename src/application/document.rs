@@ -4,12 +4,14 @@
 //! second background scan.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 
+use super::counting::{CountRequest, Counting};
 use super::filtering::Filtering;
 use super::ports::ByteSource;
+use super::scan::{Scan, Step};
 use crate::domain::detect::{Overrides, SAMPLE_LEN, detect, looks_binary};
 use crate::domain::dialect::Dialect;
 use crate::domain::filter::Matcher;
@@ -74,8 +76,8 @@ pub struct Document {
 #[derive(Debug)]
 struct Shared {
     index: RwLock<RowIndex>,
-    /// How far the column scan has got: an offset in the file.
-    profile_scanned: AtomicUsize,
+    /// The column scan.
+    profile: Scan,
     /// What the columns hold, once the whole file has been looked at.
     profiles: OnceLock<Vec<ColumnProfile>>,
     cancel: AtomicBool,
@@ -85,7 +87,7 @@ impl Shared {
     fn new(data_start: usize) -> Self {
         Self {
             index: RwLock::new(RowIndex::new(data_start)),
-            profile_scanned: AtomicUsize::new(data_start),
+            profile: Scan::new(data_start),
             profiles: OnceLock::new(),
             cancel: AtomicBool::new(false),
         }
@@ -171,7 +173,7 @@ impl Document {
             complete: index.is_complete(),
             columns: index.max_fields(),
             ragged_rows: index.ragged_records(),
-            profile_scanned: self.shared.profile_scanned.load(Ordering::Relaxed) - data_start,
+            profile_scanned: self.shared.profile.scanned(),
             profile_complete: self.shared.profiles.get().is_some(),
         }
     }
@@ -217,6 +219,12 @@ impl Document {
         Some(rows)
     }
 
+    /// Starts counting a column's values, as `request` asks.
+    #[must_use]
+    pub fn count_values(&self, request: CountRequest) -> Counting {
+        Counting::start(Arc::clone(&self.source), self.dialect, request)
+    }
+
     /// Starts looking through the file for the rows that pass `matcher`.
     #[must_use]
     pub fn filter(&self, matcher: Matcher) -> Filtering {
@@ -227,6 +235,7 @@ impl Document {
 impl Drop for Document {
     fn drop(&mut self) {
         self.shared.cancel.store(true, Ordering::Relaxed);
+        self.shared.profile.cancel();
         for worker in self.workers.drain(..) {
             // A panic in a worker has nothing left to report to.
             worker.join().ok();
@@ -293,40 +302,24 @@ fn build_index(bytes: &[u8], data_start: usize, delimiter: u8, shared: &Shared) 
 /// Reads every data record of `bytes` and works out what each column holds,
 /// a [`STRIDE`] of records at a time, until the end or until cancelled.
 fn profile_columns(bytes: &[u8], dialect: Dialect, shared: &Shared) {
-    let mut reader = RecordReader::new(bytes, dialect.encoding.preamble_len(), dialect.delimiter);
-    if dialect.has_header {
-        reader.skip();
-    }
     let mut types = TypeGuess::new();
     let mut options = OptionGuess::new();
-    loop {
-        if shared.cancel.load(Ordering::Relaxed) {
-            return;
-        }
-        let batch = std::iter::from_fn(|| {
-            let span = reader.read()?;
+    shared.profile.run(bytes, dialect, |step| match step {
+        Step::Record(_, reader) => {
             types.observe(reader.fields());
             options.observe(reader.fields());
-            Some(span.end)
-        });
-        let (count, end) = batch
-            .take(STRIDE)
-            .fold((0, None), |(count, _), end| (count + 1, Some(end)));
-        if count < STRIDE {
+        }
+        Step::Batch { finished: true } => {
             let profiles = types
                 .types()
                 .into_iter()
                 .zip(options.options(dialect.encoding))
                 .map(|(kind, options)| ColumnProfile { kind, options })
                 .collect();
-            shared.profile_scanned.store(bytes.len(), Ordering::Relaxed);
             shared.profiles.set(profiles).ok();
-            return;
         }
-        shared
-            .profile_scanned
-            .store(end.unwrap_or_default(), Ordering::Relaxed);
-    }
+        Step::Batch { finished: false } => {}
+    });
 }
 
 #[cfg(test)]
@@ -667,6 +660,24 @@ mod tests {
         assert_eq!(filtering.runs(0, 10), Some(vec![(0, 1), (2, 1)]));
     }
 
+    #[test]
+    fn counts_values() {
+        use crate::domain::collate::Collation;
+        let document = open(b"uf\nSP\nRJ\nSP\n");
+        let counting = document.count_values(CountRequest {
+            column: 0,
+            matcher: None,
+            collation: Collation::Text,
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !counting.progress().complete {
+            assert!(Instant::now() < deadline, "the count never finished");
+            thread::sleep(Duration::from_millis(1));
+        }
+        let counts = counting.counts().unwrap();
+        assert_eq!(counts.values, [("RJ".to_owned(), 1), ("SP".to_owned(), 2)]);
+    }
+
     // --- profile_columns ---
 
     fn profiled(text: &str, has_header: bool) -> Shared {
@@ -693,7 +704,7 @@ mod tests {
             kinds(&shared),
             Some(vec![ColumnType::Text, ColumnType::Text])
         );
-        assert_eq!(shared.profile_scanned.load(Ordering::Relaxed), text.len());
+        assert_eq!(shared.profile.scanned(), text.len());
         let shared = profiled(&numbered(STRIDE * 2), true);
         assert_eq!(
             kinds(&shared),
@@ -725,10 +736,10 @@ mod tests {
     #[test]
     fn profile_columns_stops_when_cancelled() {
         let shared = shared();
-        shared.cancel.store(true, Ordering::Relaxed);
+        shared.profile.cancel();
         profile_columns(numbered(10).as_bytes(), dialect(true), &shared);
         assert_eq!(shared.profiles.get(), None);
-        assert_eq!(shared.profile_scanned.load(Ordering::Relaxed), 0);
+        assert_eq!(shared.profile.scanned(), 0);
     }
 
     #[test]

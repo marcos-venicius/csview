@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::choices::TypeChoice;
 use super::filters::FilterRequest;
 use crate::application::settings::{Language, Theme};
 use crate::application::tabs::Scope;
@@ -76,6 +77,24 @@ pub enum Message {
         tab: u64,
         /// The filters.
         filters: Vec<FilterRequest>,
+    },
+    /// Read the values of column `column` of tab `tab` as `choice` says, or
+    /// as found in the file with `null`.
+    SetType {
+        /// The tab's id.
+        tab: u64,
+        /// The column.
+        column: usize,
+        /// The type and its format.
+        choice: Option<TypeChoice>,
+    },
+    /// Count the values of column `column` of tab `tab` for the filter by
+    /// values, or stop counting with `null`.
+    CountValues {
+        /// The tab's id.
+        tab: u64,
+        /// The column.
+        column: Option<usize>,
     },
     /// Open a file the start screen offered again.
     Open {
@@ -166,6 +185,51 @@ mod tests {
             })
         );
         assert_eq!(decode(r#"{"type":"filter","tab":2}"#), None);
+    }
+
+    #[test]
+    fn decodes_types_and_counts() {
+        use super::super::choices::KindRequest;
+        use super::super::filters::FormatRequest;
+        assert_eq!(
+            decode(
+                r#"{"type":"set-type","tab":1,"column":3,"choice":{"kind":"number","format":"american"}}"#
+            ),
+            Some(Message::SetType {
+                tab: 1,
+                column: 3,
+                choice: Some(TypeChoice {
+                    kind: KindRequest::Number,
+                    format: FormatRequest::American
+                })
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"set-type","tab":1,"column":3,"choice":null}"#),
+            Some(Message::SetType {
+                tab: 1,
+                column: 3,
+                choice: None
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"set-type","tab":1,"column":3,"choice":{"kind":"number"}}"#),
+            None
+        );
+        assert_eq!(
+            decode(r#"{"type":"count-values","tab":4,"column":0}"#),
+            Some(Message::CountValues {
+                tab: 4,
+                column: Some(0)
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"count-values","tab":4,"column":null}"#),
+            Some(Message::CountValues {
+                tab: 4,
+                column: None
+            })
+        );
     }
 
     #[test]

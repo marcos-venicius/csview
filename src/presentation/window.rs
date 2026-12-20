@@ -20,8 +20,9 @@ use tao::window::{Window, WindowBuilder};
 use wry::http::Response as HttpResponse;
 use wry::{DragDropEvent, WebView, WebViewBuilder};
 
+use super::choices::TypeChoice;
 use super::drop::{self, Dropped};
-use super::filters::{self, FilterRequest};
+use super::filters::{self, FilterRequest, Problem};
 use super::i18n::{self, Strings};
 use super::ipc::{self, Message, View};
 use super::protocol::{self, SCHEME};
@@ -200,6 +201,12 @@ impl App {
             Message::MoveTab { from, to } => self.move_tab(from, to),
             Message::Settings { language, theme } => self.change_settings(language, theme),
             Message::Filter { tab, filters } => self.filter(tab, filters),
+            Message::SetType {
+                tab,
+                column,
+                choice,
+            } => self.set_type(tab, column, choice),
+            Message::CountValues { tab, column } => self.count_values(tab, column),
             Message::Open { path } => {
                 self.open_all(&[path]);
             }
@@ -521,8 +528,13 @@ impl App {
         let Some(sheet) = &mut tab.content else {
             return;
         };
-        if let Some(description) = sheet.update() {
+        let description = sheet.update();
+        let values = sheet.update_values();
+        if let Some(description) = description {
             self.script(&format!("window.csview.document({id}, {description})"));
+        }
+        if let Some(values) = values {
+            self.script(&format!("window.csview.values({id}, {values})"));
         }
         for (first, count) in self.waiting.take() {
             self.rows(id, first, count);
@@ -534,30 +546,56 @@ impl App {
     /// longer wanted.
     fn filter(&mut self, tab: u64, requests: Vec<FilterRequest>) {
         let language = self.settings.language_or(self.system_language);
+        let result = self.sheet(tab).map(|sheet| sheet.apply(requests, language));
+        self.changed(tab, result);
+    }
+
+    /// Reads a column of tab `tab` as the page asks, or says in the status
+    /// bar why it cannot.
+    fn set_type(&mut self, tab: u64, column: usize, choice: Option<TypeChoice>) {
+        let language = self.settings.language_or(self.system_language);
+        let result = self
+            .sheet(tab)
+            .map(|sheet| sheet.choose_type(column, choice, language));
+        self.changed(tab, result);
+    }
+
+    /// Counts the values of a column of tab `tab` for its menu, or stops.
+    fn count_values(&mut self, tab: u64, column: Option<usize>) {
+        let language = self.settings.language_or(self.system_language);
+        if let Some(sheet) = self.sheet(tab) {
+            sheet.count_values(column, language);
+            self.tick();
+        }
+    }
+
+    /// The sheet of tab `tab`, when it is the one on screen.
+    fn sheet(&mut self, tab: u64) -> Option<&mut Sheet> {
         let active = self.tabs.active_mut();
         if active.id() != tab {
-            return;
+            return None;
         }
-        let Some(sheet) = &mut active.content else {
-            return;
-        };
-        let document = &sheet.document;
-        match filters::matcher(
-            requests,
-            document.profiles(),
-            language,
-            document.dialect().encoding,
-        ) {
-            Ok(matcher) => {
-                sheet.set_filter(matcher);
+        active.content.as_mut()
+    }
+
+    /// Tells the page what a change to tab `tab` made of it, or why it
+    /// could not be made. Rows asked for before it are no longer wanted.
+    fn changed(&mut self, tab: u64, result: Option<Result<(), Problem>>) {
+        match result {
+            Some(Ok(())) => {
                 self.waiting.take();
                 self.tick();
             }
-            Err(problem) => {
+            Some(Err(problem)) => {
+                let Some(sheet) = self.sheet(tab) else {
+                    return;
+                };
+                let document = &sheet.document;
                 let titles = column_titles(document.header(), document.progress().columns);
                 let message = filters::problem_text(&self.strings, &problem, &titles);
                 self.call("failed", &message);
             }
+            None => {}
         }
     }
 

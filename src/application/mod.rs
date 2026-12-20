@@ -5,10 +5,12 @@
 //! [`infrastructure`](crate::infrastructure) implements, and own background
 //! work: progress and cancellation.
 
+pub mod counting;
 pub mod document;
 pub mod filtering;
 pub mod ports;
 pub mod recent;
+pub mod scan;
 pub mod settings;
 pub mod state;
 pub mod tabs;

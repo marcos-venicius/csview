@@ -2,6 +2,7 @@
 //! page itself. It turns user input into application calls and application
 //! state into what the page shows; it holds no business logic.
 
+pub mod choices;
 pub mod cli;
 pub mod drop;
 pub mod filters;

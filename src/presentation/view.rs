@@ -1,43 +1,82 @@
 //! What Rust tells the page about an open file, as the JSON the page reads.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::choices::TypeChoice;
+use super::filters::FilterRequest;
+use crate::application::counting::CountProgress;
 use crate::application::document::{ColumnProfile, Progress};
 use crate::application::filtering::FilterProgress;
 use crate::application::recent::Recent;
 use crate::application::settings::{Language, Settings};
 use crate::domain::columns::{column_letters, column_titles};
 use crate::domain::dialect::{Dialect, Encoding};
-use crate::domain::types::ColumnType;
+use crate::domain::types::{ColumnType, Convention};
+use crate::domain::values::ValueCounts;
 
-/// The file as the grid and the status bar need it: its columns, their
-/// types and fixed options (null until known, and options null for a column
-/// without them), how many rows it has (or is expected to have,
-/// while indexing), how far indexing and the type scan have got, its dialect
-/// and how many rows are ragged; and the filter, if any: how many rows it
-/// found so far and how far it has got, and which change of filter this is.
+/// What the page is told of an open file.
+#[derive(Debug, Clone, Copy)]
+pub struct Description<'a> {
+    /// How the file is read.
+    pub dialect: Dialect,
+    /// The header's names, when the file has one.
+    pub header: Option<&'a [String]>,
+    /// How far indexing and the column scan have got.
+    pub progress: &'a Progress,
+    /// What the column scan found, once done.
+    pub found: Option<&'a [ColumnProfile]>,
+    /// The same, with the types the user chose put over those found.
+    pub profiles: Option<&'a [ColumnProfile]>,
+    /// The columns whose type the user chose.
+    pub choices: &'a BTreeMap<usize, TypeChoice>,
+    /// How far the filter has got, when there is one.
+    pub filter: Option<&'a FilterProgress>,
+    /// The filters, as the page sent them.
+    pub filters: &'a [FilterRequest],
+    /// Which change of filter this is.
+    pub generation: u64,
+}
+
+/// The file as the grid, the status bar and the column menu need it:
+/// - its columns: their types, as found and as used, the format of their
+///   numbers and dates (null when either way), whether the user chose the
+///   type, and their fixed options (types and options null until known, and
+///   options null for a column without them);
+/// - how many rows it has (or is expected to have, while indexing), how far
+///   indexing and the column scan have got, its dialect and how many rows
+///   are ragged;
+/// - the filters, and how far they have got: how many rows they found so
+///   far, and which change of filter this is.
 #[must_use]
-pub fn document(
-    dialect: Dialect,
-    header: Option<&[String]>,
-    progress: &Progress,
-    profiles: Option<&[ColumnProfile]>,
-    filter: Option<&FilterProgress>,
-    generation: u64,
-) -> Value {
+pub fn document(description: &Description<'_>) -> Value {
+    let Description {
+        dialect,
+        header,
+        progress,
+        found,
+        profiles,
+        choices,
+        filter,
+        filters,
+        generation,
+    } = *description;
     let titles = column_titles(header, progress.columns);
     let columns: Vec<Value> = titles
         .into_iter()
         .enumerate()
         .map(|(index, title)| {
+            let profile = profiles.map(|profiles| profiles.get(index));
             json!({
                 "title": title,
                 "letter": column_letters(index),
-                "type": profiles.map(|profiles| type_name(profiles.get(index))),
-                "options": profiles
-                    .and_then(|profiles| profiles.get(index)?.options.as_deref()),
+                "type": profile.map(type_name),
+                "detected": found.map(|found| type_name(found.get(index))),
+                "format": profile.flatten().and_then(format_name),
+                "chosen": choices.contains_key(&index),
+                "options": profile.flatten().and_then(|profile| profile.options.as_deref()),
             })
         })
         .collect();
@@ -61,7 +100,44 @@ pub fn document(
             "percent": percent(filter.scanned, progress.bytes_total, filter.complete),
             "complete": filter.complete,
         })),
+        "filters": filters,
         "generation": generation,
+    })
+}
+
+/// How a column writes its numbers or dates, as the page names it: null
+/// for text, and for a column whose values read either way.
+const fn format_name(profile: &ColumnProfile) -> Option<&'static str> {
+    match profile.kind {
+        ColumnType::Number(Convention::Brazilian) | ColumnType::Date(Convention::Brazilian) => {
+            Some("brazilian")
+        }
+        ColumnType::Number(Convention::American) | ColumnType::Date(Convention::American) => {
+            Some("american")
+        }
+        ColumnType::Number(Convention::Either)
+        | ColumnType::Date(Convention::Either)
+        | ColumnType::Text => None,
+    }
+}
+
+/// The count of a column's values as the column menu shows it: how far it
+/// has got, and once done, each value with how many rows hold it, the
+/// blanks, and whether there were too many to list.
+#[must_use]
+pub fn values(
+    column: usize,
+    progress: &CountProgress,
+    total: usize,
+    counts: Option<&ValueCounts>,
+) -> Value {
+    json!({
+        "column": column,
+        "percent": percent(progress.scanned, total, progress.complete),
+        "complete": progress.complete,
+        "values": counts.map(|counts| &counts.values),
+        "blanks": counts.map(|counts| counts.blanks),
+        "tooMany": counts.map(|counts| counts.too_many),
     })
 }
 
@@ -129,6 +205,8 @@ pub fn recent(list: &[Recent], size: impl Fn(&Path) -> Option<u64>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::presentation::choices::KindRequest;
+    use crate::presentation::filters::FormatRequest;
 
     const fn progress(bytes_scanned: usize, complete: bool) -> Progress {
         Progress {
@@ -149,17 +227,47 @@ mod tests {
         has_header: true,
     };
 
+    const NO_CHOICES: &BTreeMap<usize, TypeChoice> = &BTreeMap::new();
+
+    /// A description of a file with no filter and no type found yet.
+    fn plain(progress: &Progress) -> Description<'_> {
+        Description {
+            dialect: DIALECT,
+            header: None,
+            progress,
+            found: None,
+            profiles: None,
+            choices: NO_CHOICES,
+            filter: None,
+            filters: &[],
+            generation: 0,
+        }
+    }
+
     #[test]
     fn describes_the_file() {
         let header = vec!["id".to_owned(), "nome".to_owned()];
-        let value = document(DIALECT, Some(&header), &progress(250, false), None, None, 0);
+        let progress = progress(250, false);
+        let value = document(&Description {
+            header: Some(&header),
+            ..plain(&progress)
+        });
         assert_eq!(
             value,
             json!({
                 "columns": [
-                    { "title": "id", "letter": "A", "type": null, "options": null },
-                    { "title": "nome", "letter": "B", "type": null, "options": null },
-                    { "title": "C", "letter": "C", "type": null, "options": null },
+                    {
+                        "title": "id", "letter": "A", "type": null, "detected": null,
+                        "format": null, "chosen": false, "options": null,
+                    },
+                    {
+                        "title": "nome", "letter": "B", "type": null, "detected": null,
+                        "format": null, "chosen": false, "options": null,
+                    },
+                    {
+                        "title": "C", "letter": "C", "type": null, "detected": null,
+                        "format": null, "chosen": false, "options": null,
+                    },
                 ],
                 "rows": 10,
                 "estimatedRows": 40,
@@ -171,6 +279,7 @@ mod tests {
                 "encoding": "utf-8-bom",
                 "raggedRows": 2,
                 "filter": null,
+                "filters": [],
                 "generation": 0,
             })
         );
@@ -183,17 +292,32 @@ mod tests {
             scanned: 500,
             complete: false,
         };
-        let value = document(DIALECT, None, &progress(1000, true), None, Some(&filter), 3);
+        let done = progress(1000, true);
+        let requests: Vec<FilterRequest> =
+            serde_json::from_value(json!([{ "column": 1, "rule": { "kind": "empty" } }])).unwrap();
+        let value = document(&Description {
+            filter: Some(&filter),
+            filters: &requests,
+            generation: 3,
+            ..plain(&done)
+        });
+        assert_eq!(
+            value["filters"],
+            json!([{ "column": 1, "rule": { "kind": "empty" } }])
+        );
         assert_eq!(
             value["filter"],
             json!({ "rows": 7, "percent": 50, "complete": false })
         );
         assert_eq!(value["generation"], 3);
-        let done = FilterProgress {
+        let finished = FilterProgress {
             complete: true,
             ..filter
         };
-        let value = document(DIALECT, None, &progress(1000, true), None, Some(&done), 4);
+        let value = document(&Description {
+            filter: Some(&finished),
+            ..plain(&done)
+        });
         assert_eq!(value["filter"]["percent"], 100);
         assert_eq!(value["filter"]["complete"], true);
     }
@@ -216,7 +340,10 @@ mod tests {
             profile_complete: true,
             ..progress(1000, true)
         };
-        let value = document(DIALECT, None, &complete, Some(&profiles), None, 0);
+        let value = document(&Description {
+            profiles: Some(&profiles),
+            ..plain(&complete)
+        });
         let names: Vec<&Value> = (0..4)
             .map(|index| &value["columns"][index]["type"])
             .collect();
@@ -235,6 +362,107 @@ mod tests {
         );
         assert_eq!(value["profileComplete"], true);
         assert_eq!(value["profilePercent"], 100);
+    }
+
+    #[test]
+    fn types_found_chosen_and_their_formats() {
+        use crate::domain::types::Convention::{American, Brazilian, Either};
+        let profile = |kind| ColumnProfile {
+            kind,
+            options: None,
+        };
+        let found = [
+            profile(ColumnType::Text),
+            profile(ColumnType::Number(Either)),
+            profile(ColumnType::Date(Brazilian)),
+            profile(ColumnType::Number(American)),
+        ];
+        let used = [
+            profile(ColumnType::Date(American)),
+            profile(ColumnType::Number(Either)),
+            profile(ColumnType::Date(Brazilian)),
+            profile(ColumnType::Text),
+        ];
+        let choice = TypeChoice {
+            kind: KindRequest::Date,
+            format: FormatRequest::American,
+        };
+        let choices = BTreeMap::from([(0, choice), (3, choice)]);
+        let complete = Progress {
+            columns: 5,
+            ..progress(1000, true)
+        };
+        let value = document(&Description {
+            found: Some(&found),
+            profiles: Some(&used),
+            choices: &choices,
+            ..plain(&complete)
+        });
+        let field = |name: &str| -> Vec<Value> {
+            (0..5)
+                .map(|index| value["columns"][index][name].clone())
+                .collect()
+        };
+        assert_eq!(field("type"), ["date", "number", "date", "text", "text"]);
+        assert_eq!(
+            field("detected"),
+            ["text", "number", "date", "number", "text"]
+        );
+        assert_eq!(
+            field("format"),
+            [
+                json!("american"),
+                Value::Null,
+                json!("brazilian"),
+                Value::Null,
+                Value::Null
+            ]
+        );
+        assert_eq!(field("chosen"), [true, false, false, true, false]);
+        let american = [profile(ColumnType::Date(American))];
+        let value = document(&Description {
+            profiles: Some(&american),
+            ..plain(&complete)
+        });
+        assert_eq!(value["columns"][0]["format"], "american");
+        assert_eq!(value["columns"][0]["detected"], Value::Null);
+        let brazilian = [profile(ColumnType::Number(Brazilian))];
+        let value = document(&Description {
+            profiles: Some(&brazilian),
+            ..plain(&complete)
+        });
+        assert_eq!(value["columns"][0]["format"], "brazilian");
+    }
+
+    #[test]
+    fn value_counts() {
+        let counting = CountProgress {
+            scanned: 250,
+            complete: false,
+        };
+        assert_eq!(
+            values(2, &counting, 1000, None),
+            json!({
+                "column": 2, "percent": 25, "complete": false,
+                "values": null, "blanks": null, "tooMany": null,
+            })
+        );
+        let counts = ValueCounts {
+            values: vec![("RJ".to_owned(), 1), ("SP".to_owned(), 3)],
+            blanks: 2,
+            too_many: false,
+        };
+        let done = CountProgress {
+            scanned: 1000,
+            complete: true,
+        };
+        assert_eq!(
+            values(2, &done, 1000, Some(&counts)),
+            json!({
+                "column": 2, "percent": 100, "complete": true,
+                "values": [["RJ", 1], ["SP", 3]], "blanks": 2, "tooMany": false,
+            })
+        );
     }
 
     #[test]
@@ -260,7 +488,11 @@ mod tests {
             delimiter: b'\t',
             ..DIALECT
         };
-        let value = document(tab, None, &progress(1000, true), None, None, 0);
+        let progress = progress(1000, true);
+        let value = document(&Description {
+            dialect: tab,
+            ..plain(&progress)
+        });
         assert_eq!(value["delimiter"], "\t");
         assert_eq!(value["columns"][0]["title"], "A");
     }
