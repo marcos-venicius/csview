@@ -21,6 +21,7 @@ use wry::http::Response as HttpResponse;
 use wry::{DragDropEvent, WebView, WebViewBuilder};
 
 use super::drop::{self, Dropped};
+use super::filters::{self, FilterRequest};
 use super::i18n::{self, Strings};
 use super::ipc::{self, Message, View};
 use super::protocol::{self, SCHEME};
@@ -32,6 +33,7 @@ use crate::application::recent;
 use crate::application::settings::{Language, Settings, Theme};
 use crate::application::state::{Geometry, State};
 use crate::application::tabs::{Closed, Opening, Scope, Tabs};
+use crate::domain::columns::column_titles;
 use crate::domain::detect::Overrides;
 use crate::infrastructure::mapped_file::MappedFile;
 
@@ -197,6 +199,7 @@ impl App {
             Message::CloseTabs { index, scope } => self.close_tabs(index, scope),
             Message::MoveTab { from, to } => self.move_tab(from, to),
             Message::Settings { language, theme } => self.change_settings(language, theme),
+            Message::Filter { tab, filters } => self.filter(tab, filters),
             Message::Open { path } => {
                 self.open_all(&[path]);
             }
@@ -526,9 +529,43 @@ impl App {
         }
     }
 
-    /// Sends the page `count` rows from `first` of tab `tab`, or keeps the
-    /// request for when indexing reaches them. A request from a tab that is
-    /// no longer on screen is no longer wanted.
+    /// Filters the rows of tab `tab` as the page asks, or says in the status
+    /// bar why it cannot. Rows asked for under the previous filter are no
+    /// longer wanted.
+    fn filter(&mut self, tab: u64, requests: Vec<FilterRequest>) {
+        let language = self.settings.language_or(self.system_language);
+        let active = self.tabs.active_mut();
+        if active.id() != tab {
+            return;
+        }
+        let Some(sheet) = &mut active.content else {
+            return;
+        };
+        let document = &sheet.document;
+        match filters::matcher(
+            requests,
+            document.profiles(),
+            language,
+            document.dialect().encoding,
+        ) {
+            Ok(matcher) => {
+                sheet.set_filter(matcher);
+                self.waiting.take();
+                self.tick();
+            }
+            Err(problem) => {
+                let titles = column_titles(document.header(), document.progress().columns);
+                let message = filters::problem_text(&self.strings, &problem, &titles);
+                self.call("failed", &message);
+            }
+        }
+    }
+
+    /// Sends the page `count` rows from position `first` among those tab
+    /// `tab` shows, with their numbers in the file when a filter leaves rows
+    /// out, or keeps the request for when indexing or the filter reaches
+    /// them. A request from a tab that is no longer on screen is no longer
+    /// wanted.
     fn rows(&mut self, tab: u64, first: usize, count: usize) {
         let active = self.tabs.active();
         if active.id() != tab {
@@ -537,9 +574,13 @@ impl App {
         let Some(sheet) = &active.content else {
             return;
         };
-        if let Some(rows) = sheet.document.rows(first, count) {
-            let rows = serde_json::to_string(&rows).unwrap_or_default();
-            self.script(&format!("window.csview.rows({tab}, {first}, {rows})"));
+        if let Some(rows) = sheet.rows(first, count) {
+            let cells = serde_json::to_string(&rows.cells).unwrap_or_default();
+            let numbers = serde_json::to_string(&rows.numbers).unwrap_or_default();
+            let generation = sheet.generation();
+            self.script(&format!(
+                "window.csview.rows({tab}, {first}, {cells}, {numbers}, {generation})"
+            ));
         } else {
             self.waiting.push(first, count);
         }

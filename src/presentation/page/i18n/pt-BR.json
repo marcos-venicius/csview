@@ -94,5 +94,11 @@
   "size.tb": "{size} TB",
   "recent.forget": "Remover da lista",
   "status.types": "Analisando colunas… {percent}%",
-  "column.options": "Opções fixas: {count}"
+  "column.options": "Opções fixas: {count}",
+  "filter.error.number": "O filtro de {column} precisa de um número.",
+  "filter.error.date": "O filtro de {column} precisa de uma data.",
+  "filter.error.between": "O filtro de {column} precisa dos dois limites.",
+  "filter.error.regex": "A expressão regular de {column} não é válida: {reason}",
+  "status.filtered": "{shown} de {rows} linhas",
+  "status.filtering": "Filtrando… {percent}%"
 }

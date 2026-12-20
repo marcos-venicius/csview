@@ -123,6 +123,27 @@ pub fn is_number(value: &[u8], separators: Separators) -> bool {
     rest.is_empty()
 }
 
+/// The value of `value`, when it is a number written with `separators`
+/// (see [`is_number`]).
+#[must_use]
+pub fn number_value(value: &[u8], separators: Separators) -> Option<f64> {
+    if !is_number(value, separators) {
+        return None;
+    }
+    let plain: String = trimmed(value)
+        .iter()
+        .filter(|&&byte| byte != separators.group)
+        .map(|&byte| {
+            if byte == separators.decimal {
+                '.'
+            } else {
+                char::from(byte)
+            }
+        })
+        .collect();
+    plain.parse().ok()
+}
+
 /// The number that the `len` digits at the start of `bytes` make, if they
 /// are all digits.
 fn number_at(bytes: &[u8], len: usize) -> Option<u32> {
@@ -412,6 +433,20 @@ mod tests {
         assert_eq!(number("1.23"), (false, true));
         assert_eq!(number("1.2345,6"), (false, false));
         assert_eq!(number("1.2345"), (false, true));
+    }
+
+    #[test]
+    fn number_values() {
+        let value = |text: &str, separators| number_value(text.as_bytes(), separators);
+        assert_eq!(value("1.234,56", BRAZILIAN), Some(1234.56));
+        assert_eq!(value("1,234.56", AMERICAN), Some(1234.56));
+        assert_eq!(value("1.234", BRAZILIAN), Some(1234.0));
+        assert_eq!(value("1.234", AMERICAN), Some(1.234));
+        assert_eq!(value(" -0,5 ", BRAZILIAN), Some(-0.5));
+        assert_eq!(value("+7", AMERICAN), Some(7.0));
+        assert_eq!(value("1.234.567,8", BRAZILIAN), Some(1_234_567.8));
+        assert_eq!(value("1,5", AMERICAN), None);
+        assert_eq!(value("abc", BRAZILIAN), None);
     }
 
     fn day_first(value: &str) -> Option<DateTime> {

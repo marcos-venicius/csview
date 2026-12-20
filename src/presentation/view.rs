@@ -5,6 +5,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::application::document::{ColumnProfile, Progress};
+use crate::application::filtering::FilterProgress;
 use crate::application::recent::Recent;
 use crate::application::settings::{Language, Settings};
 use crate::domain::columns::{column_letters, column_titles};
@@ -15,13 +16,16 @@ use crate::domain::types::ColumnType;
 /// types and fixed options (null until known, and options null for a column
 /// without them), how many rows it has (or is expected to have,
 /// while indexing), how far indexing and the type scan have got, its dialect
-/// and how many rows are ragged.
+/// and how many rows are ragged; and the filter, if any: how many rows it
+/// found so far and how far it has got, and which change of filter this is.
 #[must_use]
 pub fn document(
     dialect: Dialect,
     header: Option<&[String]>,
     progress: &Progress,
     profiles: Option<&[ColumnProfile]>,
+    filter: Option<&FilterProgress>,
+    generation: u64,
 ) -> Value {
     let titles = column_titles(header, progress.columns);
     let columns: Vec<Value> = titles
@@ -52,6 +56,12 @@ pub fn document(
         "delimiter": char::from(dialect.delimiter).to_string(),
         "encoding": encoding_name(dialect.encoding),
         "raggedRows": progress.ragged_rows,
+        "filter": filter.map(|filter| json!({
+            "rows": filter.found,
+            "percent": percent(filter.scanned, progress.bytes_total, filter.complete),
+            "complete": filter.complete,
+        })),
+        "generation": generation,
     })
 }
 
@@ -142,7 +152,7 @@ mod tests {
     #[test]
     fn describes_the_file() {
         let header = vec!["id".to_owned(), "nome".to_owned()];
-        let value = document(DIALECT, Some(&header), &progress(250, false), None);
+        let value = document(DIALECT, Some(&header), &progress(250, false), None, None, 0);
         assert_eq!(
             value,
             json!({
@@ -160,8 +170,32 @@ mod tests {
                 "delimiter": ";",
                 "encoding": "utf-8-bom",
                 "raggedRows": 2,
+                "filter": null,
+                "generation": 0,
             })
         );
+    }
+
+    #[test]
+    fn describes_the_filter() {
+        let filter = FilterProgress {
+            found: 7,
+            scanned: 500,
+            complete: false,
+        };
+        let value = document(DIALECT, None, &progress(1000, true), None, Some(&filter), 3);
+        assert_eq!(
+            value["filter"],
+            json!({ "rows": 7, "percent": 50, "complete": false })
+        );
+        assert_eq!(value["generation"], 3);
+        let done = FilterProgress {
+            complete: true,
+            ..filter
+        };
+        let value = document(DIALECT, None, &progress(1000, true), None, Some(&done), 4);
+        assert_eq!(value["filter"]["percent"], 100);
+        assert_eq!(value["filter"]["complete"], true);
     }
 
     #[test]
@@ -182,7 +216,7 @@ mod tests {
             profile_complete: true,
             ..progress(1000, true)
         };
-        let value = document(DIALECT, None, &complete, Some(&profiles));
+        let value = document(DIALECT, None, &complete, Some(&profiles), None, 0);
         let names: Vec<&Value> = (0..4)
             .map(|index| &value["columns"][index]["type"])
             .collect();
@@ -226,7 +260,7 @@ mod tests {
             delimiter: b'\t',
             ..DIALECT
         };
-        let value = document(tab, None, &progress(1000, true), None);
+        let value = document(tab, None, &progress(1000, true), None, None, 0);
         assert_eq!(value["delimiter"], "\t");
         assert_eq!(value["columns"][0]["title"], "A");
     }

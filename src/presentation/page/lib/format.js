@@ -38,9 +38,15 @@ export function numberFormat(language) {
  * @param {{row: number, column: number} | null} active
  */
 export function statusTexts(t, count, doc, active) {
-  const rows = doc.complete
-    ? t(doc.rows === 1 ? "status.rows_one" : "status.rows", { rows: count(doc.rows) })
-    : t("status.indexing", { percent: doc.percent, rows: count(doc.estimatedRows) });
+  let rows;
+  if (doc.filter) {
+    const total = doc.complete ? count(doc.rows) : `~${count(doc.estimatedRows)}`;
+    rows = t("status.filtered", { shown: count(doc.filter.rows), rows: total });
+  } else if (doc.complete) {
+    rows = t(doc.rows === 1 ? "status.rows_one" : "status.rows", { rows: count(doc.rows) });
+  } else {
+    rows = t("status.indexing", { percent: doc.percent, rows: count(doc.estimatedRows) });
+  }
   const column = active ? doc.columns[active.column] : undefined;
   const cell = column
     ? t("status.cell", { row: count(active.row + 1), letter: column.letter, title: column.title })
@@ -55,12 +61,18 @@ export function statusTexts(t, count, doc, active) {
   const delimiter = t("status.delimiter", {
     name: name ? t(`delimiter.${name}`) : doc.delimiter,
   });
-  // Once the rows are counted, the column types may still be worked out.
-  const busy =
-    doc.complete && !doc.profileComplete ? t("status.types", { percent: doc.profilePercent }) : "";
+  // A running filter is said first; once the rows are counted, the column
+  // types may still be worked out.
+  const filtering = doc.filter && !doc.filter.complete;
+  let busy = "";
+  if (filtering) {
+    busy = t("status.filtering", { percent: doc.filter.percent });
+  } else if (doc.complete && !doc.profileComplete) {
+    busy = t("status.types", { percent: doc.profilePercent });
+  }
   return {
     busy,
-    working: !(doc.complete && doc.profileComplete),
+    working: filtering || !(doc.complete && doc.profileComplete),
     rows,
     cell,
     ragged,
@@ -75,6 +87,17 @@ export function statusTexts(t, count, doc, active) {
  */
 export function optionsLabel(t, count, column) {
   return column.options ? t("column.options", { count: count(column.options.length) }) : "";
+}
+
+/**
+ * How many rows the grid shows: those a filter found so far, or the file's
+ * rows, as many as indexing expects while it goes on.
+ */
+export function shownRows(doc) {
+  if (doc.filter) {
+    return doc.filter.rows;
+  }
+  return doc.complete ? doc.rows : Math.max(doc.rows, doc.estimatedRows);
 }
 
 /** The edit bar's reference for a cell: its column's letter and its row. */

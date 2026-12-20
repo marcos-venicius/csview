@@ -138,9 +138,9 @@ window.csview = {
     }
   },
   /** Rows the grid of tab `tab` asked for. */
-  rows(tab, first, rows) {
+  rows(tab, first, rows, numbers, generation) {
     if (tab === shown) {
-      grid.setRows(first, rows);
+      grid.setRows(first, rows, numbers, generation);
     }
   },
   /** Something failed: say so in the status bar, until the next file. */

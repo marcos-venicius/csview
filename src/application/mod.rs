@@ -6,6 +6,7 @@
 //! work: progress and cancellation.
 
 pub mod document;
+pub mod filtering;
 pub mod ports;
 pub mod recent;
 pub mod settings;

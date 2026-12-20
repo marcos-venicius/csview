@@ -62,3 +62,18 @@ test("an answer ends the wait for its block", () => {
   cache.store(0, rows(0, 1));
   assert.equal(cache.asked.size, 0);
 });
+
+test("rows keep their numbers in the file", () => {
+  const cache = new RowCache(1);
+  assert.equal(cache.number(5), 5, "a row not here is its own number");
+  cache.store(0, rows(0, 3), [4, 9, 20]);
+  assert.equal(cache.number(0), 4);
+  assert.equal(cache.number(2), 20);
+  assert.equal(cache.number(3), 3);
+  cache.store(0, rows(0, 3));
+  assert.equal(cache.number(1), 1, "without numbers, rows are not filtered");
+  cache.store(0, rows(0, 1), [7]);
+  cache.store(BLOCK, rows(BLOCK, 1), [8]);
+  assert.equal(cache.number(0), 0, "dropped with its block");
+  assert.equal(cache.number(BLOCK), 8);
+});

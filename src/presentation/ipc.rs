@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::filters::FilterRequest;
 use crate::application::settings::{Language, Theme};
 use crate::application::tabs::Scope;
 
@@ -67,6 +68,14 @@ pub enum Message {
         from: usize,
         /// Where it landed.
         to: usize,
+    },
+    /// Show only the rows of tab `tab` that pass `filters`, one per column;
+    /// none shows every row.
+    Filter {
+        /// The tab's id.
+        tab: u64,
+        /// The filters.
+        filters: Vec<FilterRequest>,
     },
     /// Open a file the start screen offered again.
     Open {
@@ -134,6 +143,29 @@ mod tests {
             decode(r#"{"type":"move-tab","from":0,"to":3}"#),
             Some(Message::MoveTab { from: 0, to: 3 })
         );
+    }
+
+    #[test]
+    fn decodes_filters() {
+        use super::super::filters::RuleRequest;
+        assert_eq!(
+            decode(r#"{"type":"filter","tab":2,"filters":[{"column":1,"rule":{"kind":"empty"}}]}"#),
+            Some(Message::Filter {
+                tab: 2,
+                filters: vec![FilterRequest {
+                    column: 1,
+                    rule: RuleRequest::Empty
+                }]
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"filter","tab":2,"filters":[]}"#),
+            Some(Message::Filter {
+                tab: 2,
+                filters: vec![]
+            })
+        );
+        assert_eq!(decode(r#"{"type":"filter","tab":2}"#), None);
     }
 
     #[test]

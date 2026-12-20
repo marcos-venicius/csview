@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use super::ipc::View;
 use super::view;
 use crate::application::document::{Document, Progress};
+use crate::application::filtering::{FilterProgress, Filtering};
 use crate::application::tabs::Tabs;
+use crate::domain::filter::Matcher;
 
 /// The most row requests kept waiting for indexing. The grid only asks for
 /// what is on screen and just below it, so older ones are no longer wanted.
@@ -24,8 +26,31 @@ pub struct Sheet {
     pub document: Document,
     /// Where the user was, as the page last said.
     pub view: Option<View>,
-    /// The progress the page was last told of, if it is up to date.
-    sent: Option<Progress>,
+    /// What the page was last told, if it is up to date.
+    sent: Option<Sent>,
+    /// The filter on the rows, while there is one.
+    filter: Option<Filtering>,
+    /// Counts the changes of filter, so that the page can tell the rows of
+    /// the filter on screen from those of one it no longer shows.
+    generation: u64,
+}
+
+/// What the page was told of the sheet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Sent {
+    progress: Progress,
+    filter: Option<FilterProgress>,
+    generation: u64,
+}
+
+/// Rows for the grid: their cells, and their numbers in the file (from 0)
+/// when a filter leaves some out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rows {
+    /// The cells of each row.
+    pub cells: Vec<Vec<String>>,
+    /// Each row's number, when they are not simply the positions asked for.
+    pub numbers: Option<Vec<usize>>,
 }
 
 impl Sheet {
@@ -37,6 +62,8 @@ impl Sheet {
             document,
             view: None,
             sent: None,
+            filter: None,
+            generation: 0,
         }
     }
 
@@ -69,25 +96,70 @@ impl Sheet {
     /// The document's description, when it changed since the page was last
     /// told, as [`view::document`] makes it.
     pub fn update(&mut self) -> Option<Value> {
-        let progress = self.document.progress();
-        if self.sent == Some(progress) {
+        let sent = Sent {
+            progress: self.document.progress(),
+            filter: self.filter.as_ref().map(Filtering::progress),
+            generation: self.generation,
+        };
+        if self.sent == Some(sent) {
             return None;
         }
-        self.sent = Some(progress);
+        self.sent = Some(sent);
         Some(view::document(
             self.document.dialect(),
             self.document.header(),
-            &progress,
+            &sent.progress,
             self.document.profiles(),
+            sent.filter.as_ref(),
+            sent.generation,
         ))
     }
 
-    /// Whether indexing or the type scan is still going on, as far as the
-    /// page was told.
+    /// Whether indexing, the column scan or the filter is still going on,
+    /// as far as the page was told.
     #[must_use]
     pub fn working(&self) -> bool {
-        self.sent
-            .is_some_and(|progress| !progress.complete || !progress.profile_complete)
+        self.sent.is_some_and(|sent| {
+            !sent.progress.complete
+                || !sent.progress.profile_complete
+                || sent.filter.is_some_and(|filter| !filter.complete)
+        })
+    }
+
+    /// Filters the rows with `matcher`, or shows them all with `None`. The
+    /// filter shown so far stops at once.
+    pub fn set_filter(&mut self, matcher: Option<Matcher>) {
+        self.filter = None;
+        self.filter = matcher.map(|matcher| self.document.filter(matcher));
+        self.generation += 1;
+    }
+
+    /// Which change of filter the rows are for.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Up to `count` rows from position `first` among those shown. `None`
+    /// while indexing or the filter has not got that far: ask again later.
+    #[must_use]
+    pub fn rows(&self, first: usize, count: usize) -> Option<Rows> {
+        let Some(filter) = &self.filter else {
+            return self.document.rows(first, count).map(|cells| Rows {
+                cells,
+                numbers: None,
+            });
+        };
+        let runs = filter.runs(first, count)?;
+        let cells = self.document.rows_in(&runs)?;
+        let numbers = runs
+            .iter()
+            .flat_map(|&(start, len)| start..start + len)
+            .collect();
+        Some(Rows {
+            cells,
+            numbers: Some(numbers),
+        })
     }
 }
 
@@ -181,24 +253,113 @@ mod tests {
         assert_eq!(sheet.update(), Some(first));
     }
 
+    /// What the page would be told of `sheet` now, with `change` made.
+    fn sent(sheet: &Sheet, change: impl FnOnce(&mut Sent)) -> Sent {
+        let mut sent = Sent {
+            progress: sheet.document.progress(),
+            filter: sheet.filter.as_ref().map(Filtering::progress),
+            generation: sheet.generation,
+        };
+        change(&mut sent);
+        sent
+    }
+
     #[test]
     fn working_is_as_last_sent() {
         let mut sheet = sheet("a.csv", b"id\n1\n");
         indexed(&sheet);
-        sheet.sent = Some(Progress {
-            complete: false,
-            ..sheet.document.progress()
-        });
+        sheet.sent = Some(sent(&sheet, |sent| sent.progress.complete = false));
         assert!(sheet.working());
         assert!(sheet.update().is_some(), "progress moved on");
         assert!(!sheet.working());
-        sheet.sent = Some(Progress {
-            profile_complete: false,
-            ..sheet.document.progress()
-        });
-        assert!(sheet.working(), "the type scan is still going on");
+        sheet.sent = Some(sent(&sheet, |sent| sent.progress.profile_complete = false));
+        assert!(sheet.working(), "the column scan is still going on");
         assert!(sheet.update().is_some());
         assert!(!sheet.working());
+        sheet.sent = Some(sent(&sheet, |sent| {
+            sent.filter = Some(FilterProgress {
+                found: 0,
+                scanned: 0,
+                complete: false,
+            });
+        }));
+        assert!(sheet.working(), "the filter is still going on");
+        sheet.sent = Some(sent(&sheet, |sent| {
+            sent.filter = Some(FilterProgress {
+                found: 0,
+                scanned: 0,
+                complete: true,
+            });
+        }));
+        assert!(!sheet.working());
+    }
+
+    /// Waits for the sheet's filter to finish.
+    fn filtered(sheet: &Sheet) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sheet
+            .filter
+            .as_ref()
+            .is_some_and(|filter| filter.progress().complete)
+        {
+            assert!(Instant::now() < deadline, "the filter never finished");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn not_empty(sheet: &Sheet, column: usize) -> Matcher {
+        use crate::domain::filter::{Filter, Rule};
+        let filter = Filter {
+            column,
+            rule: Rule::NotEmpty,
+        };
+        Matcher::new(vec![filter], sheet.document.dialect().encoding).unwrap()
+    }
+
+    #[test]
+    fn filtered_rows_carry_their_numbers() {
+        let mut sheet = sheet("a.csv", b"id,note\n1,x\n2,\n3,y\n4,z\n5,\n");
+        indexed(&sheet);
+        let all = sheet.rows(0, 10).expect("every row");
+        assert_eq!(all.cells.len(), 5);
+        assert_eq!(all.numbers, None);
+        assert_eq!(sheet.generation(), 0);
+
+        let matcher = not_empty(&sheet, 1);
+        sheet.set_filter(Some(matcher));
+        assert_eq!(sheet.generation(), 1);
+        filtered(&sheet);
+        let rows = sheet.rows(1, 10).expect("the rows found");
+        let ids: Vec<&str> = rows.cells.iter().map(|row| row[0].as_str()).collect();
+        assert_eq!(ids, ["3", "4"]);
+        assert_eq!(rows.numbers, Some(vec![2, 3]));
+
+        let description = sheet.update().expect("a description");
+        assert_eq!(description["filter"]["rows"], 3);
+        assert_eq!(description["filter"]["complete"], true);
+        assert_eq!(description["generation"], 1);
+        assert_eq!(sheet.update(), None);
+
+        sheet.set_filter(None);
+        assert_eq!(sheet.generation(), 2);
+        assert_eq!(sheet.rows(0, 10).map(|rows| rows.numbers), Some(None));
+        let description = sheet.update().expect("the filter is gone");
+        assert_eq!(description["filter"], Value::Null);
+        assert_eq!(description["generation"], 2);
+    }
+
+    #[test]
+    fn rows_the_filter_has_not_found_are_pending() {
+        let mut sheet = sheet("a.csv", b"id\n1\n2\n");
+        indexed(&sheet);
+        let matcher = not_empty(&sheet, 0);
+        sheet.set_filter(Some(matcher));
+        filtered(&sheet);
+        assert_eq!(
+            sheet.rows(0, 2).map(|rows| rows.numbers),
+            Some(Some(vec![0, 1]))
+        );
+        assert_eq!(sheet.rows(5, 2).map(|rows| rows.cells), Some(vec![]));
     }
 
     #[test]

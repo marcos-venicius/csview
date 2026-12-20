@@ -9,6 +9,11 @@ publish = false
 # Every dependency carries the reason it is here, and the next one has to earn
 # its line too (see CLAUDE.md).
 [dependencies]
+# The regular expression condition of the column filters (FR-22).
+regex = "1.13.2"
+# Splits a letter from its accents (NFD), so that filters can ignore them
+# (FR-23: "acao" finds "Ação").
+unicode-normalization = "0.1.26"
 # Splits bytes into records and fields (RFC 4180 quoting), with no allocation
 # and resumable state, so the same parser builds the row index and reads rows.
 csv-core = "0.1.13"

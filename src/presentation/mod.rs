@@ -4,6 +4,7 @@
 
 pub mod cli;
 pub mod drop;
+pub mod filters;
 pub mod i18n;
 pub mod ipc;
 pub mod protocol;

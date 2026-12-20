@@ -8,9 +8,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 
+use super::filtering::Filtering;
 use super::ports::ByteSource;
 use crate::domain::detect::{Overrides, SAMPLE_LEN, detect, looks_binary};
 use crate::domain::dialect::Dialect;
+use crate::domain::filter::Matcher;
 use crate::domain::index::{RowIndex, STRIDE};
 use crate::domain::options::OptionGuess;
 use crate::domain::records::{RecordReader, RecordSpan};
@@ -191,6 +193,34 @@ impl Document {
             .read()
             .unwrap_or_else(PoisonError::into_inner);
         read_rows(self.source.bytes(), self.dialect, &index, first, count)
+    }
+
+    /// The data rows in `runs` of consecutive rows (first row, count), in
+    /// order. `None` while indexing has not got near one of them yet.
+    #[must_use]
+    pub fn rows_in(&self, runs: &[(usize, usize)]) -> Option<Vec<Vec<String>>> {
+        let index = self
+            .shared
+            .index
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut rows = Vec::new();
+        for &(first, count) in runs {
+            rows.extend(read_rows(
+                self.source.bytes(),
+                self.dialect,
+                &index,
+                first,
+                count,
+            )?);
+        }
+        Some(rows)
+    }
+
+    /// Starts looking through the file for the rows that pass `matcher`.
+    #[must_use]
+    pub fn filter(&self, matcher: Matcher) -> Filtering {
+        Filtering::start(Arc::clone(&self.source), self.dialect, matcher)
     }
 }
 
@@ -601,6 +631,40 @@ mod tests {
         let index = shared.index.read().unwrap_or_else(PoisonError::into_inner);
         assert_eq!(index.records(), 0);
         assert!(!index.is_complete());
+    }
+
+    #[test]
+    fn reads_rows_in_runs() {
+        let document = open(numbered(STRIDE * 2).as_bytes());
+        wait(&document);
+        let rows = document
+            .rows_in(&[(1, 2), (STRIDE + 5, 1), (0, 1)])
+            .unwrap_or_default();
+        let ids: Vec<&str> = rows.iter().map(|row| row[0].as_str()).collect();
+        let far = (STRIDE + 5).to_string();
+        assert_eq!(ids, ["1", "2", far.as_str(), "0"]);
+        assert_eq!(document.rows_in(&[]), Some(vec![]));
+    }
+
+    #[test]
+    fn filters_the_file() {
+        use crate::domain::filter::{Filter, Rule};
+        let document = open(b"n\n1\n\n \n2\n");
+        let matcher = Matcher::new(
+            vec![Filter {
+                column: 0,
+                rule: Rule::NotEmpty,
+            }],
+            document.dialect().encoding,
+        )
+        .unwrap();
+        let filtering = document.filter(matcher);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !filtering.progress().complete {
+            assert!(Instant::now() < deadline, "the filter never finished");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(filtering.runs(0, 10), Some(vec![(0, 1), (2, 1)]));
     }
 
     // --- profile_columns ---

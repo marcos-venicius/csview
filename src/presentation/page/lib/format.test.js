@@ -13,6 +13,7 @@ import {
   openedAt,
   optionsLabel,
   recentDetails,
+  shownRows,
   statusTexts,
 } from "./format.js";
 import { translator } from "./i18n.js";
@@ -22,6 +23,8 @@ const t = translator({
   "status.rows_one": "1 row",
   "status.indexing": "Indexing… {percent}% · ~{rows} rows",
   "status.types": "Analyzing columns… {percent}%",
+  "status.filtered": "{shown} of {rows} rows",
+  "status.filtering": "Filtering… {percent}%",
   "column.options": "Fixed options: {count}",
   "status.cell": "Row {row}, column {letter} ({title})",
   "status.ragged": "{count} ragged rows",
@@ -90,6 +93,29 @@ test("status while indexing", () => {
   const both = { ...indexing, profileComplete: false, profilePercent: 30 };
   assert.equal(statusTexts(t, count, both, null).busy, "", "the rows are said first");
   assert.equal(statusTexts(t, count, both, null).working, true);
+});
+
+test("status of a filtered file", () => {
+  const filtered = { ...doc, filter: { rows: 1234, percent: 40, complete: false } };
+  const texts = statusTexts(t, count, filtered, null);
+  assert.equal(texts.rows, "1.234 of 1.234.567 rows");
+  assert.equal(texts.busy, "Filtering… 40%");
+  assert.equal(texts.working, true);
+  const done = { ...doc, filter: { rows: 1, percent: 100, complete: true } };
+  assert.equal(statusTexts(t, count, done, null).busy, "");
+  assert.equal(statusTexts(t, count, done, null).working, false);
+  const analyzing = { ...done, profileComplete: false, profilePercent: 20 };
+  assert.equal(statusTexts(t, count, analyzing, null).busy, "Analyzing columns… 20%");
+  const indexing = { ...filtered, complete: false, percent: 10 };
+  assert.equal(statusTexts(t, count, indexing, null).rows, "1.234 of ~2.000.000 rows");
+  assert.equal(statusTexts(t, count, indexing, null).busy, "Filtering… 40%");
+});
+
+test("rows shown", () => {
+  assert.equal(shownRows(doc), 1234567);
+  assert.equal(shownRows({ ...doc, complete: false, rows: 10, estimatedRows: 50 }), 50);
+  assert.equal(shownRows({ ...doc, complete: false, rows: 60, estimatedRows: 50 }), 60);
+  assert.equal(shownRows({ ...doc, filter: { rows: 3, percent: 1, complete: false } }), 3);
 });
 
 test("the label of a column with fixed options", () => {

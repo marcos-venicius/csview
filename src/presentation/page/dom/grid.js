@@ -10,6 +10,7 @@ import {
   editbarRows,
   numbersWidth,
   optionsLabel,
+  shownRows,
   statusTexts,
 } from "../lib/format.js";
 import { navigate } from "../lib/navigation.js";
@@ -67,6 +68,7 @@ export class Grid {
     this.tab = tab;
     this.cache = new RowCache();
     this.doc = null;
+    this.generation = null;
     this.total = 0;
     this.top = view?.top ?? 0;
     this.active = { row: view?.row ?? 0, column: view?.column ?? 0 };
@@ -111,8 +113,15 @@ export class Grid {
 
   /** The file's description changed (presentation/view.rs). */
   setDocument(doc) {
+    // Another filter: other rows, from the top.
+    if (this.generation !== null && doc.generation !== this.generation) {
+      this.cache = new RowCache();
+      this.top = 0;
+      this.active = { row: 0, column: this.active.column };
+    }
+    this.generation = doc.generation;
     this.doc = doc;
-    this.total = doc.complete ? doc.rows : Math.max(doc.rows, doc.estimatedRows);
+    this.total = shownRows(doc);
     for (const column of doc.columns.slice(this.widths.length)) {
       this.widths.push(columnWidth(column.title, []));
     }
@@ -129,9 +138,16 @@ export class Grid {
     this.schedule();
   }
 
-  /** Rows arrived from Rust. The first block also sets column widths. */
-  setRows(first, rows) {
-    this.cache.store(first, rows);
+  /**
+   * Rows arrived from Rust, with their numbers in the file when a filter
+   * leaves rows out, for the filter `generation` names. The first block also
+   * sets column widths.
+   */
+  setRows(first, rows, numbers, generation) {
+    if (generation !== this.generation) {
+      return;
+    }
+    this.cache.store(first, rows, numbers);
     if (first === 0 && !this.measured && this.doc) {
       this.measured = true;
       this.widths = this.doc.columns.map((column, index) =>
@@ -186,7 +202,7 @@ export class Grid {
 
     $("grid").style.setProperty(
       "--numbers-width",
-      `${numbersWidth(this.count(Math.max(this.total, 1)))}px`,
+      `${numbersWidth(this.count(Math.max(this.doc.complete ? this.doc.rows : this.doc.estimatedRows, 1)))}px`,
     );
     const header = $("header-inner");
     header.style.width = `${width}px`;
@@ -218,7 +234,7 @@ export class Grid {
         }),
       );
       lines.push(line);
-      const number = element("number", this.count(index + 1));
+      const number = element("number", this.count(this.cache.number(index) + 1));
       number.classList.toggle("active", index === this.active.row);
       numbers.push(number);
     }
@@ -269,8 +285,10 @@ export class Grid {
     const content = $("cell-content");
     content.value = value;
     content.rows = editbarRows(value);
-    $("cell-ref").textContent = cellReference(this.count, this.doc, this.active);
-    const texts = statusTexts(this.t, this.count, this.doc, this.active);
+    // The user sees the row's number in the file, filtered or not.
+    const active = { row: this.cache.number(this.active.row), column: this.active.column };
+    $("cell-ref").textContent = cellReference(this.count, this.doc, active);
+    const texts = statusTexts(this.t, this.count, this.doc, active);
     $("status-text").textContent = texts.busy;
     $("status").classList.toggle("working", texts.working);
     $("status-rows").textContent = texts.rows;

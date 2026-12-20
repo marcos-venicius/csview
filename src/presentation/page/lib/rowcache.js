@@ -15,8 +15,18 @@ export class RowCache {
     this.maxBlocks = maxBlocks;
     /** @type {Map<number, string[][]>} block start → rows, oldest first */
     this.blocks = new Map();
+    /** @type {Map<number, number[]>} block start → the rows' numbers in the file */
+    this.numbers = new Map();
     /** @type {Set<number>} blocks asked for and not yet answered */
     this.asked = new Set();
+  }
+
+  /**
+   * The number in the file (from 0) of the row at `row`: itself, unless a
+   * filter leaves rows out and its block came with their numbers.
+   */
+  number(row) {
+    return this.numbers.get(blockOf(row))?.[row % BLOCK] ?? row;
   }
 
   /** The cells of `row`, or undefined when it has not arrived. */
@@ -42,13 +52,19 @@ export class RowCache {
     return wanted;
   }
 
-  /** Keeps the rows Rust sent for the block starting at `first`. */
-  store(first, rows) {
+  /**
+   * Keeps the rows Rust sent for the block starting at `first`, and their
+   * numbers in the file when a filter leaves rows out (null otherwise).
+   */
+  store(first, rows, numbers = null) {
     this.asked.delete(first);
     this.blocks.delete(first);
     this.blocks.set(first, rows);
+    this.numbers.set(first, numbers);
     while (this.blocks.size > this.maxBlocks) {
-      this.blocks.delete(this.blocks.keys().next().value);
+      const oldest = this.blocks.keys().next().value;
+      this.blocks.delete(oldest);
+      this.numbers.delete(oldest);
     }
   }
 }

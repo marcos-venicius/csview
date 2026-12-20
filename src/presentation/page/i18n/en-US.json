@@ -94,5 +94,11 @@
   "size.tb": "{size} TB",
   "recent.forget": "Remove from the list",
   "status.types": "Analyzing columns… {percent}%",
-  "column.options": "Fixed options: {count}"
+  "column.options": "Fixed options: {count}",
+  "filter.error.number": "The filter on {column} needs a number.",
+  "filter.error.date": "The filter on {column} needs a date.",
+  "filter.error.between": "The filter on {column} needs both bounds.",
+  "filter.error.regex": "The regular expression on {column} is not valid: {reason}",
+  "status.filtered": "{shown} of {rows} rows",
+  "status.filtering": "Filtering… {percent}%"
 }
