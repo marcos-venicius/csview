@@ -4,6 +4,7 @@
 // the strip as it now is. The decisions are in ../lib/tabs.js, where they
 // are tested.
 
+import { keyOf } from "../lib/keys.js";
 import { isBare, landing, menuDisabled } from "../lib/tabs.js";
 
 const $ = (id) => document.getElementById(id);
@@ -170,7 +171,7 @@ export class TabStrip {
       }
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
+      if (keyOf(event) === "Escape") {
         this.closeMenu();
       }
     });

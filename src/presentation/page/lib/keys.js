@@ -36,6 +36,17 @@ export function parse(combo) {
 }
 
 /**
+ * The key an event is for, as KeyboardEvent.key names it. WebKitGTK names
+ * some keys "Unidentified" when a modifier is held: Tab with Shift is GTK's
+ * ISO_Left_Tab, which it does not map back to "Tab". Its physical key, in
+ * `code`, is still right, and names it for the keys that matter here.
+ * @param {{key: string, code?: string}} event
+ */
+export function keyOf(event) {
+  return event.key === "Unidentified" && event.code ? event.code : event.key;
+}
+
+/**
  * The key of an event, named as the table names it.
  * @param {string} key KeyboardEvent.key
  */
@@ -57,7 +68,7 @@ export function matches(event, combo) {
     event.ctrlKey === wanted.ctrl &&
     event.shiftKey === wanted.shift &&
     event.altKey === wanted.alt &&
-    keyName(event.key) === wanted.key
+    keyName(keyOf(event)) === wanted.key
   );
 }
 

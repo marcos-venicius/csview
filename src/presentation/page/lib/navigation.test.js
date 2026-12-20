@@ -73,3 +73,15 @@ test("an empty grid has nowhere to go", () => {
   assert.equal(navigate(middle, key("ArrowDown"), { ...size, rows: 0 }), null);
   assert.equal(navigate(middle, key("ArrowDown"), { ...size, columns: 0 }), null);
 });
+
+test("Shift+Tab moves left as WebKitGTK sends it", () => {
+  const shiftTab = {
+    key: "Unidentified",
+    code: "Tab",
+    ctrlKey: false,
+    shiftKey: true,
+    altKey: false,
+  };
+  assert.deepEqual(navigate(middle, shiftTab, size), { row: 50, column: 1 });
+  assert.equal(navigate(middle, { ...shiftTab, ctrlKey: true }, size), null);
+});

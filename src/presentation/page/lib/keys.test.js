@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { keyName, matches, parse, tooltip } from "./keys.js";
+import { keyName, keyOf, matches, parse, tooltip } from "./keys.js";
 
 const press = (key, held = {}) => ({
   key,
@@ -57,4 +57,26 @@ test("tooltips show the keys", () => {
   assert.equal(tooltip("Open", ["Ctrl+O"]), "Open (Ctrl+O)");
   assert.equal(tooltip("Clear", []), "Clear");
   assert.equal(tooltip("Clear", undefined), "Clear");
+});
+
+// WebKitGTK sends Shift+Tab as key "Unidentified", code "Tab".
+const unidentifiedTab = (held) => ({
+  key: "Unidentified",
+  code: "Tab",
+  ctrlKey: held.ctrl === true,
+  shiftKey: held.shift === true,
+  altKey: false,
+});
+
+test("a key WebKit does not identify is named by its physical key", () => {
+  assert.equal(keyOf({ key: "Unidentified", code: "Tab" }), "Tab");
+  assert.equal(keyOf({ key: "Tab", code: "Tab" }), "Tab");
+  assert.equal(keyOf({ key: "a", code: "KeyQ" }), "a");
+  assert.equal(keyOf({ key: "Unidentified", code: "" }), "Unidentified");
+  assert.equal(keyOf({ key: "Unidentified" }), "Unidentified");
+});
+
+test("Ctrl+Shift+Tab is matched as WebKitGTK sends it", () => {
+  assert.ok(matches(unidentifiedTab({ ctrl: true, shift: true }), "Ctrl+Shift+Tab"));
+  assert.ok(!matches(unidentifiedTab({ ctrl: true, shift: true }), "Ctrl+Tab"));
 });

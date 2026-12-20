@@ -1,3 +1,5 @@
+import { keyOf } from "./keys.js";
+
 // Moving the active cell with the keyboard (REQUIREMENTS.md, section 12),
 // without the DOM. Selection with Shift comes with range selection.
 
@@ -20,13 +22,14 @@ export function navigate(cell, event, size) {
   });
   const { row, column } = cell;
   const ctrl = event.ctrlKey;
-  if (event.key === "Tab" && !ctrl) {
+  const key = keyOf(event);
+  if (key === "Tab" && !ctrl) {
     return at(row, column + (event.shiftKey ? -1 : 1));
   }
   if (event.shiftKey) {
     return null;
   }
-  switch (event.key) {
+  switch (key) {
     case "ArrowUp":
       return at(ctrl ? 0 : row - 1, column);
     case "ArrowDown":
