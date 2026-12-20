@@ -12,6 +12,7 @@ import { Grid } from "./grid.js";
 import { HelpScreen } from "./help.js";
 import { RecentList } from "./recent.js";
 import { SettingsScreen } from "./settings.js";
+import { SortBar } from "./sortbar.js";
 import { TabStrip } from "./tabs.js";
 
 /** The shortcut table (presentation/shortcuts.rs): `[action, keys]` in order. */
@@ -33,6 +34,7 @@ const help = new HelpScreen();
 const recent = new RecentList(t, send);
 const menu = new ColumnMenu(t, (value) => grid.count(value), send);
 const fileOptions = new FileOptionsPanel(send);
+const sortBar = new SortBar(t, send);
 help.draw(t, shortcutList);
 grid.openMenu = (column, header) => {
   settings.hide();
@@ -50,6 +52,7 @@ const actions = {
   close_tab: () => strip.close(strip.active),
   next_tab: () => strip.select(cycle(strip.active, strip.list.length, 1)),
   previous_tab: () => strip.select(cycle(strip.active, strip.list.length, -1)),
+  column_menu: () => grid.openActiveMenu(),
   clear_filters: () => {
     if (grid.doc?.filters.length) {
       send({ type: "filter", tab: shown, filters: [] });
@@ -90,6 +93,7 @@ function showStart() {
   document.getElementById("status-text").textContent = t("status.no_file");
   document.getElementById("clear-filters").disabled = true;
   document.getElementById("file-options-button").disabled = true;
+  sortBar.draw(0, null);
 }
 
 function translate() {
@@ -168,6 +172,7 @@ window.csview = {
       grid.setDocument(doc);
       document.getElementById("clear-filters").disabled = doc.filters.length === 0;
       document.getElementById("file-options-button").disabled = false;
+      sortBar.draw(tab, doc);
     }
   },
   /** The count of a column's values, for its menu (presentation/view.rs). */

@@ -172,5 +172,18 @@
   "options.cancel": "Cancel",
   "options.reopen": "Reopen",
   "settings.files": "Reading files",
-  "settings.files_note": "For files opened from now on. Each file can have its own under File options."
+  "settings.files_note": "For files opened from now on. Each file can have its own under File options.",
+  "action.column_menu": "Column menu (filter and sort)",
+  "status.sorting": "Sorting… {percent}%",
+  "sort.label": "Sorted by:",
+  "sort.clear": "Clear sort",
+  "sort.remove": "Remove from sort",
+  "sort.toggle": "Reverse the order of {column}",
+  "sort.drop": "Remove {column} from the sort",
+  "sort.ascending.text": "Sort A to Z",
+  "sort.descending.text": "Sort Z to A",
+  "sort.ascending.number": "Sort smallest to largest",
+  "sort.descending.number": "Sort largest to smallest",
+  "sort.ascending.date": "Sort oldest to newest",
+  "sort.descending.date": "Sort newest to oldest"
 }

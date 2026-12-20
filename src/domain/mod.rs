@@ -12,5 +12,6 @@ pub mod index;
 pub mod options;
 pub mod records;
 pub mod rows;
+pub mod sort;
 pub mod types;
 pub mod values;

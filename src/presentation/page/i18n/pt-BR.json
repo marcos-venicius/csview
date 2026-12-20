@@ -172,5 +172,18 @@
   "options.cancel": "Cancelar",
   "options.reopen": "Reabrir",
   "settings.files": "Leitura dos arquivos",
-  "settings.files_note": "Valem para os arquivos abertos daqui em diante. Cada arquivo pode ter as suas em Opções do arquivo."
+  "settings.files_note": "Valem para os arquivos abertos daqui em diante. Cada arquivo pode ter as suas em Opções do arquivo.",
+  "action.column_menu": "Menu da coluna (filtro e ordenação)",
+  "status.sorting": "Ordenando… {percent}%",
+  "sort.label": "Ordenado por:",
+  "sort.clear": "Limpar ordenação",
+  "sort.remove": "Remover da ordenação",
+  "sort.toggle": "Inverter a ordem de {column}",
+  "sort.drop": "Tirar {column} da ordenação",
+  "sort.ascending.text": "Ordenar de A a Z",
+  "sort.descending.text": "Ordenar de Z a A",
+  "sort.ascending.number": "Ordenar do menor para o maior",
+  "sort.descending.number": "Ordenar do maior para o menor",
+  "sort.ascending.date": "Ordenar da mais antiga para a mais recente",
+  "sort.descending.date": "Ordenar da mais recente para a mais antiga"
 }

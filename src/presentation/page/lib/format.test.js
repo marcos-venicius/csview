@@ -25,6 +25,7 @@ const t = translator({
   "status.types": "Analyzing columns… {percent}%",
   "status.filtered": "{shown} of {rows} rows",
   "status.filtering": "Filtering… {percent}%",
+  "status.sorting": "Sorting… {percent}%",
   "column.options": "Fixed options: {count}",
   "status.cell": "Row {row}, column {letter} ({title})",
   "status.ragged": "{count} ragged rows",
@@ -109,6 +110,20 @@ test("status of a filtered file", () => {
   const indexing = { ...filtered, complete: false, percent: 10 };
   assert.equal(statusTexts(t, count, indexing, null).rows, "1.234 of ~2.000.000 rows");
   assert.equal(statusTexts(t, count, indexing, null).busy, "Filtering… 40%");
+});
+
+test("status of a file being sorted", () => {
+  const sorting = { ...doc, sorting: { percent: 30 } };
+  const texts = statusTexts(t, count, sorting, null);
+  assert.equal(texts.busy, "Sorting… 30%");
+  assert.equal(texts.working, true);
+  const filtering = { ...sorting, filter: { rows: 5, percent: 60, complete: false } };
+  assert.equal(statusTexts(t, count, filtering, null).busy, "Filtering… 60%", "the filter first");
+  const analyzing = { ...sorting, profileComplete: false, profilePercent: 20 };
+  assert.equal(statusTexts(t, count, analyzing, null).busy, "Sorting… 30%", "then the sort");
+  const done = { ...doc, sorting: null };
+  assert.equal(statusTexts(t, count, done, null).busy, "");
+  assert.equal(statusTexts(t, count, done, null).working, false);
 });
 
 test("rows shown", () => {

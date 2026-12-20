@@ -12,12 +12,14 @@ use super::counting::{CountRequest, Counting};
 use super::filtering::Filtering;
 use super::ports::ByteSource;
 use super::scan::{Scan, Step};
+use super::sorting::Sorting;
 use crate::domain::detect::{Overrides, SAMPLE_LEN, detect, looks_binary};
 use crate::domain::dialect::Dialect;
 use crate::domain::filter::Matcher;
 use crate::domain::index::{RowIndex, STRIDE};
 use crate::domain::options::OptionGuess;
 use crate::domain::records::{RecordReader, RecordSpan};
+use crate::domain::sort::Criterion;
 use crate::domain::types::{ColumnType, TypeGuess};
 
 /// How far the background scan has got, in terms of data rows (the header
@@ -223,6 +225,13 @@ impl Document {
     #[must_use]
     pub fn count_values(&self, request: CountRequest) -> Counting {
         Counting::start(Arc::clone(&self.source), self.dialect, request)
+    }
+
+    /// Starts putting the rows that pass `matcher` (every row, without
+    /// one) in the order of `criteria`.
+    #[must_use]
+    pub fn sort(&self, matcher: Option<Matcher>, criteria: Vec<Criterion>) -> Sorting {
+        Sorting::start(Arc::clone(&self.source), self.dialect, matcher, criteria)
     }
 
     /// Starts looking through the file for the rows that pass `matcher`.
@@ -658,6 +667,27 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(filtering.runs(0, 10), Some(vec![(0, 1), (2, 1)]));
+    }
+
+    #[test]
+    fn sorts_the_file() {
+        use crate::domain::collate::Collation;
+        use crate::domain::sort::Direction;
+        let document = open(b"uf\nSP\nRJ\nMG\n");
+        let sorting = document.sort(
+            None,
+            vec![Criterion {
+                column: 0,
+                direction: Direction::Descending,
+                collation: Collation::Text,
+            }],
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sorting.progress().complete {
+            assert!(Instant::now() < deadline, "the sort never finished");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(sorting.order(), Some([0, 1, 2].as_slice()));
     }
 
     #[test]

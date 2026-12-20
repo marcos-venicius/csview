@@ -1318,3 +1318,114 @@ body[data-dragging] #grid::after {
 .status-button:empty {
   display: none;
 }
+
+/* The sort: a strip above the grid while there is one (FR-27). */
+#sortbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--edge);
+  background: var(--panel);
+  font-size: 12.5px;
+}
+
+#sortbar[hidden] {
+  display: none;
+}
+
+.sortbar-label {
+  color: var(--dim);
+}
+
+#sortbar-list {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.sort-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.sort-chip.dragging {
+  position: relative;
+  z-index: 1;
+  box-shadow: var(--shadow);
+}
+
+.sort-turn,
+.sort-drop {
+  height: 24px;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.sort-turn {
+  padding: 0 4px 0 10px;
+  touch-action: none;
+}
+
+.sort-drop {
+  padding: 0 8px 0 4px;
+  color: var(--dim);
+}
+
+.sort-drop:hover {
+  color: var(--fg);
+}
+
+/* After the title of a sorted column: its direction and priority. */
+.sort-mark {
+  flex: none;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The sort entries at the top of the column menu. */
+.menu-sort {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--edge);
+}
+
+.menu-item {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover {
+  background: var(--panel);
+}
+
+.menu-item[aria-pressed="true"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+#sort-remove {
+  align-self: flex-start;
+}
+
+#sort-remove[hidden] {
+  display: none;
+}

@@ -9,12 +9,14 @@ use serde_json::{Value, json};
 use super::choices::{self, TypeChoice};
 use super::filters::{self, FilterRequest, Problem};
 use super::ipc::View;
+use super::sorts::{self, SortRequest};
 use super::view::{self, Description};
 use crate::application::counting::{CountProgress, CountRequest, Counting};
 use crate::application::document::{ColumnProfile, Document, Progress};
 use crate::application::filtering::{FilterProgress, Filtering};
 use crate::application::options::FileOptions;
 use crate::application::settings::Language;
+use crate::application::sorting::{SortProgress, Sorting};
 use crate::application::tabs::Tabs;
 use crate::domain::filter::Matcher;
 use crate::domain::types::ColumnType;
@@ -39,6 +41,20 @@ pub struct Sheet {
     sent: Option<Sent>,
     /// The filter on the rows, while there is one.
     filter: Option<Filtering>,
+    /// The filter, made ready to run, which a sort also runs.
+    matcher: Option<Matcher>,
+    /// The sort, as the page sent it.
+    sort: Vec<SortRequest>,
+    /// The order shown, once a sort is done.
+    sorted: Option<Sorting>,
+    /// A sort still going on; its order shows once it is done.
+    sorting: Option<Sorting>,
+    /// Whether a sort waits for the column scan, which tells how each
+    /// column compares.
+    sort_waits: bool,
+    /// The interface's language when the filter or the sort last changed,
+    /// for the ambiguous formats of a sort that starts later.
+    language: Language,
     /// The filters, as the page sent them.
     filters: Vec<FilterRequest>,
     /// The types the user chose, by column.
@@ -59,6 +75,7 @@ pub struct Sheet {
 struct Sent {
     progress: Progress,
     filter: Option<FilterProgress>,
+    sorting: Option<SortProgress>,
     generation: u64,
     revision: u64,
 }
@@ -85,6 +102,12 @@ impl Sheet {
             view: None,
             sent: None,
             filter: None,
+            matcher: None,
+            sort: Vec::new(),
+            sorted: None,
+            sorting: None,
+            sort_waits: false,
+            language: Language::EnUs,
             filters: Vec::new(),
             choices: BTreeMap::new(),
             generation: 0,
@@ -123,9 +146,21 @@ impl Sheet {
     /// The document's description, when it changed since the page was last
     /// told, as [`view::document`] makes it.
     pub fn update(&mut self) -> Option<Value> {
+        if self.sort_waits && self.document.profiles().is_some() {
+            self.start_sort();
+        }
+        if self
+            .sorting
+            .as_ref()
+            .is_some_and(|sorting| sorting.progress().complete)
+        {
+            self.sorted = self.sorting.take();
+            self.generation += 1;
+        }
         let sent = Sent {
             progress: self.document.progress(),
             filter: self.filter.as_ref().map(Filtering::progress),
+            sorting: self.sorting.as_ref().map(Sorting::progress),
             generation: self.generation,
             revision: self.revision,
         };
@@ -143,6 +178,8 @@ impl Sheet {
             choices: &self.choices,
             filter: sent.filter.as_ref(),
             filters: &self.filters,
+            sort: &self.sort,
+            sorting: sent.sorting.as_ref(),
             options: self.options,
             generation: sent.generation,
         }))
@@ -155,8 +192,8 @@ impl Sheet {
         choices::effective(self.document.profiles(), &self.choices)
     }
 
-    /// Whether indexing, the column scan, the filter or a count of values
-    /// is still going on, as far as the page was told.
+    /// Whether indexing, the column scan, the filter or a count of values is
+    /// still going on, as far as the page was told, or a sort is to come.
     #[must_use]
     pub fn working(&self) -> bool {
         self.sent.is_some_and(|sent| {
@@ -164,6 +201,47 @@ impl Sheet {
                 || !sent.progress.profile_complete
                 || sent.filter.is_some_and(|filter| !filter.complete)
         }) || self.counted.is_some_and(|counted| !counted.complete)
+            || self.sorting.is_some()
+            || self.sort_waits
+    }
+
+    /// Sorts the rows by `requests`, in priority order, or puts them back in
+    /// the file's order with none (FR-27, FR-28). The order shown stays until
+    /// the new one is done (FR-30).
+    pub fn set_sort(&mut self, requests: Vec<SortRequest>, language: Language) {
+        self.sort = requests;
+        self.language = language;
+        self.revision += 1;
+        if self.sort.is_empty() {
+            self.sorting = None;
+            self.sort_waits = false;
+            if self.sorted.take().is_some() {
+                self.generation += 1;
+            }
+            return;
+        }
+        self.start_sort();
+    }
+
+    /// Starts the sort over the rows the filter keeps, or waits for the
+    /// column scan to tell how the columns compare.
+    fn start_sort(&mut self) {
+        self.start_sort_by(self.profiles());
+    }
+
+    /// [`Sheet::start_sort`], with the columns' profiles, if known.
+    fn start_sort_by(&mut self, profiles: Option<Vec<ColumnProfile>>) {
+        self.sorting = None;
+        self.sort_waits = false;
+        if self.sort.is_empty() {
+            return;
+        }
+        let Some(profiles) = profiles else {
+            self.sort_waits = true;
+            return;
+        };
+        let criteria = sorts::criteria(&self.sort, &profiles, self.language);
+        self.sorting = Some(self.document.sort(self.matcher.clone(), criteria));
     }
 
     /// Filters the rows as `requests` say, a column's numbers and dates read
@@ -179,8 +257,14 @@ impl Sheet {
         language: Language,
     ) -> Result<(), Problem> {
         let matcher = self.matcher(requests.clone(), language)?;
-        self.set_filter(matcher);
+        self.set_filter(matcher.clone());
+        self.matcher = matcher;
         self.filters = requests;
+        self.language = language;
+        // The order shown was of other rows: they show in the file's order
+        // until the sort of the new ones is done.
+        self.sorted = None;
+        self.start_sort();
         Ok(())
     }
 
@@ -209,6 +293,10 @@ impl Sheet {
                 None => self.choices.remove(&column),
             };
             return Err(problem);
+        }
+        if self.sort.iter().any(|sort| sort.column == column) {
+            self.language = language;
+            self.start_sort();
         }
         self.revision += 1;
         Ok(())
@@ -291,6 +379,23 @@ impl Sheet {
     /// while indexing or the filter has not got that far: ask again later.
     #[must_use]
     pub fn rows(&self, first: usize, count: usize) -> Option<Rows> {
+        if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
+            let shown = order
+                .iter()
+                .skip(first)
+                .take(count)
+                .map(|&row| row as usize);
+            let runs = runs_of(shown);
+            let cells = self.document.rows_in(&runs)?;
+            let numbers = runs
+                .iter()
+                .flat_map(|&(start, len)| start..start + len)
+                .collect();
+            return Some(Rows {
+                cells,
+                numbers: Some(numbers),
+            });
+        }
         let Some(filter) = &self.filter else {
             return self.document.rows(first, count).map(|cells| Rows {
                 cells,
@@ -308,6 +413,18 @@ impl Sheet {
             numbers: Some(numbers),
         })
     }
+}
+
+/// `rows` as runs of consecutive rows: (first row, count).
+fn runs_of(rows: impl IntoIterator<Item = usize>) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for row in rows {
+        match runs.last_mut() {
+            Some((start, len)) if *start + *len == row => *len += 1,
+            _ => runs.push((row, 1)),
+        }
+    }
+    runs
 }
 
 /// Row requests that indexing has not reached yet, oldest first.
@@ -405,6 +522,7 @@ mod tests {
         let mut sent = Sent {
             progress: sheet.document.progress(),
             filter: sheet.filter.as_ref().map(Filtering::progress),
+            sorting: sheet.sorting.as_ref().map(Sorting::progress),
             generation: sheet.generation,
             revision: sheet.revision,
         };
@@ -707,6 +825,142 @@ mod tests {
         // A column past those found holds text.
         sheet.count_values(Some(5), EnUs);
         assert_eq!(counted(&mut sheet)["blanks"], 3);
+    }
+
+    fn sort_by(column: usize, direction: &str) -> Vec<SortRequest> {
+        serde_json::from_value(json!([{ "column": column, "direction": direction }])).unwrap()
+    }
+
+    /// Waits for the sort going on to be done, and gives what the page is
+    /// then told.
+    fn sorted(sheet: &mut Sheet) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let description = sheet.update();
+            if sheet.sorting.is_none() && !sheet.sort_waits {
+                return description.unwrap_or_else(|| {
+                    sheet.forget_sent();
+                    sheet.update().unwrap()
+                });
+            }
+            assert!(Instant::now() < deadline, "the sort never finished");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn sorts_the_rows() {
+        use crate::application::settings::Language::PtBr;
+        let mut sheet = sheet("a.csv", b"id,n\n1,10\n2,9\n3,\n4,100\n");
+        indexed(&sheet);
+        sheet.update();
+        assert_eq!(sheet.generation(), 0);
+        sheet.set_sort(sort_by(1, "descending"), PtBr);
+        assert!(sheet.working(), "sorting");
+        let description = sorted(&mut sheet);
+        assert_eq!(
+            description["sort"],
+            json!([{ "column": 1, "direction": "descending" }])
+        );
+        assert_eq!(description["sorting"], Value::Null);
+        assert_eq!(sheet.generation(), 1, "the order changed");
+        assert!(!sheet.working());
+        let rows = sheet.rows(0, 10).unwrap();
+        assert_eq!(
+            rows.numbers,
+            Some(vec![3, 0, 1, 2]),
+            "numbers, then the blank"
+        );
+        assert_eq!(rows.cells[0], ["4", "100"]);
+        assert_eq!(shown(&sheet), ["4", "1", "2", "3"]);
+        assert_eq!(sheet.rows(1, 2).unwrap().numbers, Some(vec![0, 1]));
+
+        // Another sort: the order shown stays until it is done (FR-30).
+        sheet.set_sort(sort_by(0, "descending"), PtBr);
+        assert_eq!(shown(&sheet), ["4", "1", "2", "3"]);
+        assert!(sheet.sorting.is_some() && sheet.sorted.is_some());
+        sorted(&mut sheet);
+        assert_eq!(shown(&sheet), ["4", "3", "2", "1"]);
+        assert_eq!(sheet.generation(), 2);
+
+        // No sort: back to the file's order.
+        sheet.set_sort(vec![], PtBr);
+        assert_eq!(sheet.generation(), 3);
+        assert_eq!(shown(&sheet), ["1", "2", "3", "4"]);
+        assert_eq!(sheet.rows(0, 10).unwrap().numbers, None);
+        sheet.update();
+        sheet.set_sort(vec![], PtBr);
+        assert_eq!(sheet.generation(), 3, "nothing was sorted");
+        assert_eq!(sheet.update().unwrap()["sort"], json!([]));
+    }
+
+    #[test]
+    fn a_new_filter_shows_its_rows_in_the_files_order_until_they_are_sorted() {
+        use crate::application::settings::Language::PtBr;
+        let mut sheet = sheet("a.csv", b"id,n\n1,b\n2,\n3,a\n4,c\n");
+        indexed(&sheet);
+        sheet.set_sort(sort_by(1, "ascending"), PtBr);
+        sorted(&mut sheet);
+        assert_eq!(shown(&sheet), ["3", "1", "4", "2"]);
+        let not_empty = json!([{ "column": 1, "rule": { "kind": "not-empty" } }]);
+        sheet.apply(requests(not_empty), PtBr).unwrap();
+        assert_eq!(shown(&sheet), ["1", "3", "4"]);
+        sorted(&mut sheet);
+        assert_eq!(shown(&sheet), ["3", "1", "4"]);
+    }
+
+    #[test]
+    fn a_new_type_sorts_again() {
+        use super::super::choices::KindRequest;
+        use super::super::filters::FormatRequest;
+        use crate::application::settings::Language::PtBr;
+        let mut sheet = sheet("a.csv", b"n\n10\n9\nb\n");
+        indexed(&sheet);
+        sheet.set_sort(sort_by(0, "ascending"), PtBr);
+        sorted(&mut sheet);
+        assert_eq!(shown(&sheet), ["10", "9", "b"], "as text");
+        let number = TypeChoice {
+            kind: KindRequest::Number,
+            format: FormatRequest::Brazilian,
+        };
+        sheet.choose_type(0, Some(number), PtBr).unwrap();
+        sorted(&mut sheet);
+        assert_eq!(shown(&sheet), ["9", "10", "b"], "as numbers");
+        // A type on another column changes nothing.
+        let generation = sheet.generation();
+        sheet.choose_type(1, Some(number), PtBr).unwrap();
+        assert!(sheet.sorting.is_none());
+        assert_eq!(sheet.generation(), generation);
+    }
+
+    #[test]
+    fn a_sort_waits_for_the_column_scan() {
+        use crate::application::settings::Language::PtBr;
+        let mut sheet = sheet("a.csv", b"n\nb\na\n");
+        indexed(&sheet);
+        sheet.sort = sort_by(0, "ascending");
+        sheet.start_sort_by(None);
+        assert!(sheet.sort_waits);
+        assert!(sheet.sorting.is_none());
+        assert!(sheet.working());
+        sheet.language = PtBr;
+        sorted(&mut sheet);
+        assert!(!sheet.sort_waits);
+        assert_eq!(shown(&sheet), ["a", "b"]);
+        // A sort taken away waits no more.
+        sheet.start_sort_by(None);
+        sheet.set_sort(vec![], PtBr);
+        assert!(!sheet.sort_waits);
+        assert!(!sheet.working());
+    }
+
+    #[test]
+    fn consecutive_rows_make_runs() {
+        assert_eq!(
+            runs_of([4, 5, 6, 1, 2, 9, 8]),
+            [(4, 3), (1, 2), (9, 1), (8, 1)]
+        );
+        assert_eq!(runs_of([]), []);
     }
 
     #[test]

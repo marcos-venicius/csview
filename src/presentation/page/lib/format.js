@@ -62,18 +62,20 @@ export function statusTexts(t, count, doc, active) {
   const delimiter = t("status.delimiter", {
     name: name ? t(`delimiter.${name}`) : doc.delimiter,
   });
-  // A running filter is said first; once the rows are counted, the column
-  // types may still be worked out.
+  // A running filter is said first, then a sort; once the rows are counted,
+  // the column types may still be worked out.
   const filtering = doc.filter && !doc.filter.complete;
   let busy = "";
   if (filtering) {
     busy = t("status.filtering", { percent: doc.filter.percent });
+  } else if (doc.sorting) {
+    busy = t("status.sorting", { percent: doc.sorting.percent });
   } else if (doc.complete && !doc.profileComplete) {
     busy = t("status.types", { percent: doc.profilePercent });
   }
   return {
     busy,
-    working: filtering || !(doc.complete && doc.profileComplete),
+    working: filtering || Boolean(doc.sorting) || !(doc.complete && doc.profileComplete),
     rows,
     cell,
     ragged,

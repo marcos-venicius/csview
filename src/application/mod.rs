@@ -13,5 +13,6 @@ pub mod ports;
 pub mod recent;
 pub mod scan;
 pub mod settings;
+pub mod sorting;
 pub mod state;
 pub mod tabs;

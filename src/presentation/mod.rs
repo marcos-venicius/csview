@@ -11,6 +11,7 @@ pub mod ipc;
 pub mod protocol;
 pub mod sheet;
 pub mod shortcuts;
+pub mod sorts;
 pub mod view;
 #[cfg(target_os = "linux")]
 pub mod window;

@@ -72,6 +72,13 @@
       <textarea id="cell-content" rows="1" readonly spellcheck="false" data-i18n-label="editbar.label"></textarea>
     </div>
 
+    <!-- The sort (dom/sortbar.js), only while there is one (FR-27). -->
+    <div id="sortbar" data-i18n-label="sort.label" hidden>
+      <span class="sortbar-label" data-i18n="sort.label"></span>
+      <div id="sortbar-list"></div>
+      <button id="sort-clear" class="link" type="button" data-i18n="sort.clear"></button>
+    </div>
+
     <div id="grid" hidden>
       <div id="corner" data-i18n-label="grid.corner"></div>
       <div id="header"><div id="header-inner"></div></div>
@@ -160,6 +167,11 @@
       <div class="dialog popover" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="menu-title">
         <!-- biome-ignore lint/a11y/useHeadingContent: dom/columnmenu.js fills it with the column's title -->
         <h2 id="menu-title"></h2>
+        <div class="menu-sort">
+          <button id="sort-ascending" class="menu-item" type="button" value="ascending"></button>
+          <button id="sort-descending" class="menu-item" type="button" value="descending"></button>
+          <button id="sort-remove" class="link" type="button" data-i18n="sort.remove"></button>
+        </div>
         <div class="menu-type">
           <!-- biome-ignore lint/a11y/noLabelWithoutControl: its text comes from the translation files -->
           <label for="menu-kind" data-i18n="menu.type"></label>

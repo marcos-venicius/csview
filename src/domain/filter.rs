@@ -198,7 +198,7 @@ pub fn folded(text: &str) -> Cow<'_, str> {
 }
 
 /// A filter made ready to run on many cells.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Test {
     Values {
         values: HashSet<String>,
@@ -320,7 +320,7 @@ impl Test {
 }
 
 /// Filters made ready to run on every row of a file.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Matcher {
     tests: Vec<(usize, Test)>,
     encoding: Encoding,

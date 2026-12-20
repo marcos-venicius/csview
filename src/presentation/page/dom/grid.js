@@ -16,6 +16,7 @@ import {
 } from "../lib/format.js";
 import { navigate } from "../lib/navigation.js";
 import { BLOCK, RowCache } from "../lib/rowcache.js";
+import { markOf } from "../lib/sortlist.js";
 import {
   clampTop,
   columnOffsets,
@@ -263,6 +264,7 @@ export class Grid {
   title(index) {
     const column = this.doc.columns[index];
     const node = element("title");
+    node.dataset.column = index;
     const label = optionsLabel(this.t, this.count, column);
     if (label) {
       const icon = element("options-icon");
@@ -272,6 +274,10 @@ export class Grid {
       node.append(icon);
     }
     node.append(element("title-text", column.title));
+    const mark = markOf(this.doc.sort, index);
+    if (mark) {
+      node.append(element("sort-mark", `${mark.arrow}${mark.priority}`));
+    }
     const filtered = ruleFor(this.doc.filters, index) !== undefined;
     const button = document.createElement("button");
     button.type = "button";
@@ -284,6 +290,16 @@ export class Grid {
     button.addEventListener("click", () => this.openMenu(index, node));
     node.append(button);
     return node;
+  }
+
+  /** Opens the menu of the active column (Alt+↓), under its header. */
+  openActiveMenu() {
+    if (!this.doc) {
+      return;
+    }
+    const column = this.active.column;
+    const header = $("header-inner").querySelector(`[data-column="${column}"]`) ?? $("header");
+    this.openMenu(column, header);
   }
 
   columnsShown(shown, make) {

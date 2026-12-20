@@ -7,12 +7,14 @@ use serde_json::{Value, json};
 
 use super::choices::TypeChoice;
 use super::filters::FilterRequest;
+use super::sorts::SortRequest;
 use crate::application::counting::CountProgress;
 use crate::application::document::{ColumnProfile, Progress};
 use crate::application::filtering::FilterProgress;
 use crate::application::options::FileOptions;
 use crate::application::recent::Recent;
 use crate::application::settings::{Language, Settings};
+use crate::application::sorting::SortProgress;
 use crate::domain::columns::{column_letters, column_titles};
 use crate::domain::dialect::{Dialect, Encoding};
 use crate::domain::types::{ColumnType, Convention};
@@ -37,6 +39,10 @@ pub struct Description<'a> {
     pub filter: Option<&'a FilterProgress>,
     /// The filters, as the page sent them.
     pub filters: &'a [FilterRequest],
+    /// The sort, as the page sent it.
+    pub sort: &'a [SortRequest],
+    /// How far the sort has got, while one is going on.
+    pub sorting: Option<&'a SortProgress>,
     /// How the user chose to read the file.
     pub options: FileOptions,
     /// Which change of filter this is.
@@ -64,6 +70,8 @@ pub fn document(description: &Description<'_>) -> Value {
         choices,
         filter,
         filters,
+        sort,
+        sorting,
         options,
         generation,
     } = *description;
@@ -107,6 +115,10 @@ pub fn document(description: &Description<'_>) -> Value {
             "complete": filter.complete,
         })),
         "filters": filters,
+        "sort": sort,
+        "sorting": sorting.map(|sorting| json!({
+            "percent": percent(sorting.scanned, progress.bytes_total, sorting.complete),
+        })),
         "generation": generation,
     })
 }
@@ -247,6 +259,8 @@ mod tests {
             choices: NO_CHOICES,
             filter: None,
             filters: &[],
+            sort: &[],
+            sorting: None,
             options: FileOptions::default(),
             generation: 0,
         }
@@ -290,6 +304,8 @@ mod tests {
                 "raggedRows": 2,
                 "filter": null,
                 "filters": [],
+                "sort": [],
+                "sorting": null,
                 "generation": 0,
             })
         );
@@ -490,6 +506,27 @@ mod tests {
         assert_eq!(encoding_name(Encoding::Utf8 { bom: false }), "utf-8");
         assert_eq!(encoding_name(Encoding::Utf8 { bom: true }), "utf-8-bom");
         assert_eq!(encoding_name(Encoding::Windows1252), "windows-1252");
+    }
+
+    #[test]
+    fn describes_the_sort() {
+        let progress = progress(1000, true);
+        let requests: Vec<SortRequest> =
+            serde_json::from_value(json!([{ "column": 2, "direction": "descending" }])).unwrap();
+        let sorting = SortProgress {
+            scanned: 400,
+            complete: false,
+        };
+        let value = document(&Description {
+            sort: &requests,
+            sorting: Some(&sorting),
+            ..plain(&progress)
+        });
+        assert_eq!(
+            value["sort"],
+            json!([{ "column": 2, "direction": "descending" }])
+        );
+        assert_eq!(value["sorting"], json!({ "percent": 40 }));
     }
 
     #[test]

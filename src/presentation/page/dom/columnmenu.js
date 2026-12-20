@@ -22,6 +22,7 @@ import {
   valuesRule,
   withRule,
 } from "../lib/filtermenu.js";
+import { markOf, sortedBy, unsorted } from "../lib/sortlist.js";
 import { Modal } from "./modal.js";
 
 const $ = (id) => document.getElementById(id);
@@ -51,6 +52,7 @@ export class ColumnMenu extends Modal {
     this.tab = tab;
     this.column = column;
     this.filters = doc.filters;
+    this.sort = doc.sort;
     this.info = doc.columns[column];
     this.rule = ruleFor(doc.filters, column);
     this.language = document.documentElement.lang;
@@ -62,6 +64,7 @@ export class ColumnMenu extends Modal {
     $("menu-clear").disabled = !this.rule;
     $("values-search").value = "";
     this.drawType();
+    this.drawSort();
     this.drawConditions();
     this.select(initialTab(this.rule, this.info));
     this.drawValues();
@@ -129,6 +132,18 @@ export class ColumnMenu extends Modal {
     }
     $("menu-values").hidden = tab !== "values";
     $("menu-condition").hidden = tab !== "condition";
+  }
+
+  /** The sort entries, named for the column's type, the one in place pressed. */
+  drawSort() {
+    const type = typeOf(this.type, this.info);
+    const mark = markOf(this.sort, this.column);
+    for (const button of [$("sort-ascending"), $("sort-descending")]) {
+      button.textContent = this.t(`sort.${button.value}.${type}`);
+      const arrow = button.value === "ascending" ? "↑" : "↓";
+      button.setAttribute("aria-pressed", String(mark?.arrow === arrow));
+    }
+    $("sort-remove").hidden = mark === null;
   }
 
   drawType() {
@@ -264,16 +279,26 @@ export class ColumnMenu extends Modal {
 
   apply() {
     const filters = withRule(this.filters, this.column, this.rulePicked());
-    const choice = typeChoice(this.type);
-    const before = typeChoice(typeForm(this.info, this.language));
     this.hide();
     // The filter first: when the type changes, it already carries the new format.
     if (!same(filters, this.filters)) {
       this.send({ type: "filter", tab: this.tab, filters });
     }
+    this.applyType();
+  }
+
+  /** Sends the type chosen in the menu, when it changed. */
+  applyType() {
+    const choice = typeChoice(this.type);
+    const before = typeChoice(typeForm(this.info, this.language));
     if (!same(choice, before)) {
       this.send({ type: "set-type", tab: this.tab, column: this.column, choice });
     }
+  }
+
+  sendSort(sort) {
+    this.hide();
+    this.send({ type: "sort", tab: this.tab, sort });
   }
 
   listen() {
@@ -283,8 +308,19 @@ export class ColumnMenu extends Modal {
     $("menu-kind").addEventListener("change", (event) => {
       this.type = { ...this.type, kind: event.target.value };
       this.drawType();
+      this.drawSort();
       this.drawConditions();
     });
+    // A sort applies at once; a type chosen in the menu comes with it.
+    for (const button of [$("sort-ascending"), $("sort-descending")]) {
+      button.addEventListener("click", () => {
+        this.applyType();
+        this.sendSort(sortedBy(this.sort, this.column, button.value));
+      });
+    }
+    $("sort-remove").addEventListener("click", () =>
+      this.sendSort(unsorted(this.sort, this.column)),
+    );
     $("menu-format").addEventListener("change", (event) => {
       this.type = { ...this.type, format: event.target.value };
       this.drawBounds();

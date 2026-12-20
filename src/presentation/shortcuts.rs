@@ -30,6 +30,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut("close_tab", &["Ctrl+W"]),
     shortcut("next_tab", &["Ctrl+Tab"]),
     shortcut("previous_tab", &["Ctrl+Shift+Tab"]),
+    shortcut("column_menu", &["Alt+↓"]),
     shortcut("clear_filters", &["Ctrl+Shift+L"]),
     shortcut("settings", &["Ctrl+,"]),
     shortcut("help", &["F1"]),

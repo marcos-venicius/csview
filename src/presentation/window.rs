@@ -27,6 +27,7 @@ use super::i18n::{self, Strings};
 use super::ipc::{self, Message, View};
 use super::protocol::{self, SCHEME};
 use super::sheet::{self, Sheet, Waiting};
+use super::sorts::SortRequest;
 use super::view;
 use crate::application::document::{Document, OpenError};
 use crate::application::options::FileOptions;
@@ -214,6 +215,7 @@ impl App {
                 choice,
             } => self.set_type(tab, column, choice),
             Message::CountValues { tab, column } => self.count_values(tab, column),
+            Message::Sort { tab, sort } => self.sort(tab, sort),
             Message::Open { path } => {
                 self.open_all(&[path]);
             }
@@ -602,6 +604,16 @@ impl App {
         let result = self
             .sheet(tab)
             .map(|sheet| sheet.choose_type(column, choice, language));
+        self.changed(tab, result);
+    }
+
+    /// Sorts the rows of tab `tab` as the page asks.
+    fn sort(&mut self, tab: u64, requests: Vec<SortRequest>) {
+        let language = self.settings.language_or(self.system_language);
+        let result = self.sheet(tab).map(|sheet| {
+            sheet.set_sort(requests, language);
+            Ok(())
+        });
         self.changed(tab, result);
     }
 

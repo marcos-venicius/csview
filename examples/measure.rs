@@ -11,9 +11,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use csview::application::document::Document;
+use csview::application::settings::Language;
 use csview::domain::detect::Overrides;
 use csview::domain::index::STRIDE;
+use csview::domain::sort::{Criterion, Direction};
 use csview::infrastructure::mapped_file::MappedFile;
+use csview::presentation::choices::collation;
 
 /// FR: the first screen shows in under 300 ms, whatever the size.
 const FIRST_SCREEN_TARGET: Duration = Duration::from_millis(300);
@@ -89,5 +92,48 @@ fn main() -> Result<(), Box<dyn Error>> {
         "index size:        {checkpoints} checkpoints, {:.2} MiB",
         mebibytes(checkpoints * size_of::<usize>())
     );
+    measure_sorts(&document);
     Ok(())
+}
+
+/// Sorts by every column on its own, then by the first two together, and
+/// reads a screen of the sorted rows.
+fn measure_sorts(document: &Document) {
+    let profiles = document.profiles().unwrap_or_default();
+    let criterion = |column: usize, direction| Criterion {
+        column,
+        direction,
+        collation: collation(profiles[column].kind, Language::PtBr),
+    };
+    let mut sorts: Vec<Vec<Criterion>> = (0..profiles.len())
+        .map(|column| vec![criterion(column, Direction::Ascending)])
+        .collect();
+    if profiles.len() > 3 {
+        sorts.push(vec![
+            criterion(2, Direction::Ascending),
+            criterion(3, Direction::Descending),
+        ]);
+    }
+    for criteria in sorts {
+        let columns: Vec<usize> = criteria.iter().map(|criterion| criterion.column).collect();
+        let start = Instant::now();
+        let sorting = document.sort(None, criteria);
+        while !sorting.progress().complete {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let sorted = start.elapsed();
+        let order = sorting.order().unwrap_or_default();
+        let screen: Vec<(usize, usize)> = order
+            .iter()
+            .skip(order.len() / 2)
+            .take(SCREEN)
+            .map(|&row| (row as usize, 1))
+            .collect();
+        let read = Instant::now();
+        let rows = document.rows_in(&screen).map_or(0, |rows| rows.len());
+        println!(
+            "sort by {columns:?}:  {sorted:?}; a screen of {rows} sorted rows in {:?}",
+            read.elapsed()
+        );
+    }
 }

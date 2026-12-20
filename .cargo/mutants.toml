@@ -8,3 +8,8 @@
 # (CLAUDE.md, "Definition of done"), and kept thin so that every decision
 # lives in a tested module.
 exclude_globs = ["examples/**", "src/main.rs", "src/presentation/window.rs"]
+
+# Equivalent mutant: number_key sets the sign bit of a value whose sign bit
+# is 0 (the negative values take the other branch), and setting a bit that
+# is 0 with | or with ^ gives the same 64 bits.
+exclude_re = ['replace \| with \^ in number_key']

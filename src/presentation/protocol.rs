@@ -41,6 +41,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("page/dom/settings.js"),
     ),
+    ("/dom/sortbar.js", JS, include_bytes!("page/dom/sortbar.js")),
     ("/dom/tabs.js", JS, include_bytes!("page/dom/tabs.js")),
     (
         "/lib/fileoptions.js",
@@ -64,6 +65,11 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         "/lib/rowcache.js",
         JS,
         include_bytes!("page/lib/rowcache.js"),
+    ),
+    (
+        "/lib/sortlist.js",
+        JS,
+        include_bytes!("page/lib/sortlist.js"),
     ),
     ("/lib/tabs.js", JS, include_bytes!("page/lib/tabs.js")),
     (

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::choices::TypeChoice;
 use super::filters::FilterRequest;
+use super::sorts::SortRequest;
 use crate::application::options::FileOptions;
 use crate::application::settings::{Language, Theme};
 use crate::application::tabs::Scope;
@@ -78,6 +79,14 @@ pub enum Message {
         tab: u64,
         /// The filters.
         filters: Vec<FilterRequest>,
+    },
+    /// Sort the rows of tab `tab` by `sort`, in priority order; none puts
+    /// them back in the file's order.
+    Sort {
+        /// The tab's id.
+        tab: u64,
+        /// The criteria.
+        sort: Vec<SortRequest>,
     },
     /// Read the values of column `column` of tab `tab` as `choice` says, or
     /// as found in the file with `null`.
@@ -197,6 +206,29 @@ mod tests {
             })
         );
         assert_eq!(decode(r#"{"type":"filter","tab":2}"#), None);
+    }
+
+    #[test]
+    fn decodes_sorts() {
+        use super::super::sorts::DirectionRequest;
+        assert_eq!(
+            decode(r#"{"type":"sort","tab":2,"sort":[{"column":1,"direction":"ascending"}]}"#),
+            Some(Message::Sort {
+                tab: 2,
+                sort: vec![SortRequest {
+                    column: 1,
+                    direction: DirectionRequest::Ascending
+                }]
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"sort","tab":2,"sort":[]}"#),
+            Some(Message::Sort {
+                tab: 2,
+                sort: vec![]
+            })
+        );
+        assert_eq!(decode(r#"{"type":"sort","tab":2}"#), None);
     }
 
     #[test]
