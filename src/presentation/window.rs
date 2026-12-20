@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use serde_json::json;
+
 use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
@@ -20,13 +22,14 @@ use wry::{DragDropEvent, WebView, WebViewBuilder};
 
 use super::drop::{self, Dropped};
 use super::i18n::Strings;
-use super::ipc::{self, Message};
+use super::ipc::{self, Message, View};
 use super::protocol::{self, SCHEME};
-use super::view;
-use crate::application::document::{Document, OpenError, Progress};
+use super::sheet::{self, Sheet, Waiting};
+use crate::application::document::{Document, OpenError};
 use crate::application::ports::Store;
 use crate::application::settings::{Language, Theme};
 use crate::application::state::{Geometry, State};
+use crate::application::tabs::{Closed, Opening, Scope, Tabs};
 use crate::domain::detect::Overrides;
 use crate::infrastructure::mapped_file::MappedFile;
 
@@ -41,17 +44,13 @@ const REVEAL_ANYWAY: Duration = Duration::from_secs(5);
 /// before indexing reached them are tried again.
 const TICK: Duration = Duration::from_millis(100);
 
-/// The most row requests kept waiting for indexing. The grid only asks for
-/// what is on screen and just below it, so older ones are no longer wanted.
-const MAX_WAITING: usize = 16;
-
 /// File name extensions the file chooser offers first, in both cases since
 /// GTK's patterns are case-sensitive.
 const CSV_PATTERNS: &[&str] = &["*.csv", "*.CSV", "*.tsv", "*.TSV"];
 
 /// Everything the window needs to start.
 pub struct Launch {
-    /// The files given on the command line; the first is opened.
+    /// The files given on the command line, each opened in a tab.
     pub files: Vec<PathBuf>,
     /// The parts of the dialect given on the command line.
     pub overrides: Overrides,
@@ -115,10 +114,9 @@ pub fn run(launch: Launch) -> Result<(), String> {
         webview,
         strings,
         overrides: launch.overrides,
-        pending: launch.files.into_iter().next(),
-        document: None,
-        sent: None,
-        waiting: Vec::new(),
+        pending: launch.files,
+        tabs: Tabs::new(),
+        waiting: Waiting::default(),
         state: launch.state,
         answered: false,
     };
@@ -139,11 +137,7 @@ pub fn run(launch: Launch) -> Result<(), String> {
                 app.remember_window();
                 *control_flow = ControlFlow::Exit;
             }
-            Event::UserEvent(UserEvent::Page(Message::Ready)) => app.ready(),
-            Event::UserEvent(UserEvent::Page(Message::Pick)) => app.pick(),
-            Event::UserEvent(UserEvent::Page(Message::Rows { first, count })) => {
-                app.rows(first, count);
-            }
+            Event::UserEvent(UserEvent::Page(message)) => app.message(message),
             Event::UserEvent(UserEvent::Reveal) => app.reveal(),
             Event::UserEvent(UserEvent::Dragging(over)) => {
                 app.script(&format!("window.csview.dragging({over})"));
@@ -167,26 +161,41 @@ struct App {
     webview: WebView,
     strings: Strings,
     overrides: Overrides,
-    /// The file to open once the page is ready.
-    pending: Option<PathBuf>,
-    /// The open file. Tabs come later; for now there is one.
-    document: Option<Document>,
-    /// The progress the page was last told of.
-    sent: Option<Progress>,
-    /// Row requests indexing has not reached yet, oldest first.
-    waiting: Vec<(usize, usize)>,
+    /// The files to open once the page is ready.
+    pending: Vec<PathBuf>,
+    /// The open files, a tab each.
+    tabs: Tabs<Sheet>,
+    /// Rows the tab on screen asked for before indexing reached them.
+    waiting: Waiting,
     state: Box<dyn Store<State>>,
     /// Whether the page has said it is ready.
     answered: bool,
 }
 
 impl App {
-    /// The page has loaded: show the window and open the file it was given.
+    /// Does what a message from the page asks.
+    fn message(&mut self, message: Message) {
+        match message {
+            Message::Ready => self.ready(),
+            Message::Pick => self.pick(),
+            Message::Rows { tab, first, count } => self.rows(tab, first, count),
+            Message::View { tab, view } => self.view(tab, view),
+            Message::NewTab => self.new_tab(),
+            Message::SelectTab { index } => self.select_tab(index),
+            Message::CloseTabs { index, scope } => self.close_tabs(index, scope),
+            Message::MoveTab { from, to } => self.move_tab(from, to),
+        }
+    }
+
+    /// The page has loaded: show the window and open the files it was given.
     fn ready(&mut self) {
         self.answered = true;
         self.reveal();
-        if let Some(path) = self.pending.take() {
-            self.open(&path);
+        let files = std::mem::take(&mut self.pending);
+        // With no file to open, or none that opened, the empty tab the
+        // window starts with is what shows.
+        if !self.open_all(&files) {
+            self.show();
         }
     }
 
@@ -233,47 +242,16 @@ impl App {
     /// Asks the desktop for a file and opens it.
     fn pick(&mut self) {
         if let Some(path) = pick_file(&self.window, &self.strings) {
-            self.open(&path);
-        }
-    }
-
-    /// Opens `path`, replacing the open file.
-    fn open(&mut self, path: &Path) {
-        let name = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        let opened = MappedFile::open(path)
-            .map_err(|error| {
-                self.strings.fill(
-                    "status.open_failed",
-                    &[("file", &name), ("reason", &error.to_string())],
-                )
-            })
-            .and_then(|file| {
-                Document::open(Arc::new(file), &self.overrides).map_err(|OpenError::Binary| {
-                    self.strings.fill("status.binary", &[("file", &name)])
-                })
-            });
-        match opened {
-            Ok(document) => {
-                self.document = Some(document);
-                self.sent = None;
-                self.waiting.clear();
-                self.window
-                    .set_title(&self.strings.fill("app.title_with_file", &[("file", &name)]));
-                self.call("opened", &name);
-                self.tick();
-            }
-            // The file already open, if any, stays open.
-            Err(message) => self.call("failed", &message),
+            self.open_all(&[path]);
         }
     }
 
     /// Files were dropped on the window.
     fn dropped(&mut self, paths: &[PathBuf]) {
         match drop::choose(paths, Path::is_file) {
-            Some(Dropped::Open(path)) => self.open(&path),
+            Some(Dropped::Open(files)) => {
+                self.open_all(&files);
+            }
             Some(Dropped::NotAFile(path)) => {
                 let message = self.strings.fill(
                     "status.not_a_file",
@@ -285,43 +263,180 @@ impl App {
         }
     }
 
-    /// Whether something is still to come: indexing, or rows waiting for it.
+    /// Opens `paths`, each in a tab, and shows the first that opened. One
+    /// that cannot be opened is reported, and the others still open. Says
+    /// whether any opened.
+    fn open_all(&mut self, paths: &[PathBuf]) -> bool {
+        let mut first = None;
+        let mut failures = Vec::new();
+        for path in paths {
+            match self.place(path) {
+                Ok(index) => {
+                    first.get_or_insert(index);
+                }
+                Err(message) => failures.push(message),
+            }
+        }
+        if let Some(index) = first {
+            self.tabs.select(index);
+            self.show();
+        }
+        // After the tab is shown, which clears the status bar's notice.
+        if let Some(message) = failures.last() {
+            self.call("failed", message);
+        }
+        first.is_some()
+    }
+
+    /// Finds or makes the tab for `path` (FR-09) and says where it is in the
+    /// strip, or why the file cannot be opened.
+    fn place(&mut self, path: &Path) -> Result<usize, String> {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        match self.tabs.opening(|sheet| sheet.holds(&path)) {
+            Opening::Forward(index) => Ok(index),
+            Opening::Here => {
+                self.tabs.active_mut().content = Some(self.load(path)?);
+                Ok(self.tabs.active_index())
+            }
+            Opening::NewTab => {
+                let sheet = self.load(path)?;
+                self.tabs.add(Some(sheet));
+                Ok(self.tabs.active_index())
+            }
+        }
+    }
+
+    /// Reads the file at `path`, or says why it cannot be.
+    fn load(&self, path: PathBuf) -> Result<Sheet, String> {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let file = MappedFile::open(&path).map_err(|error| {
+            self.strings.fill(
+                "status.open_failed",
+                &[("file", &name), ("reason", &error.to_string())],
+            )
+        })?;
+        let document = Document::open(Arc::new(file), &self.overrides)
+            .map_err(|OpenError::Binary| self.strings.fill("status.binary", &[("file", &name)]))?;
+        Ok(Sheet::new(path, document))
+    }
+
+    /// A new, empty tab, shown.
+    fn new_tab(&mut self) {
+        self.tabs.add(None);
+        self.show();
+    }
+
+    /// Shows the tab at `index` in the strip.
+    fn select_tab(&mut self, index: usize) {
+        if self.tabs.select(index) {
+            self.show();
+        }
+    }
+
+    /// Closes the tabs `scope` names, counted from the one at `index`.
+    fn close_tabs(&mut self, index: usize, scope: Scope) {
+        match self.tabs.close(index, scope) {
+            Closed::Nothing => {}
+            Closed::Behind => self.draw_strip(),
+            Closed::Shown => self.show(),
+        }
+    }
+
+    /// Moves a tab in the strip.
+    fn move_tab(&mut self, from: usize, to: usize) {
+        if self.tabs.reorder(from, to) {
+            self.draw_strip();
+        }
+    }
+
+    /// Remembers where the user is in tab `tab`.
+    fn view(&mut self, tab: u64, view: View) {
+        let active = self.tabs.active_mut();
+        if active.id() == tab
+            && let Some(sheet) = &mut active.content
+        {
+            sheet.view = Some(view);
+        }
+    }
+
+    /// Draws the strip and the tab on screen, as they are now.
+    fn show(&mut self) {
+        self.waiting.take();
+        self.draw_strip();
+        let tab = self.tabs.active();
+        let id = tab.id();
+        let title = match &tab.content {
+            Some(sheet) => self
+                .strings
+                .fill("app.title_with_file", &[("file", &sheet.name())]),
+            None => self.strings.text("app.name").to_owned(),
+        };
+        self.window.set_title(&title);
+        let shown = match &tab.content {
+            Some(sheet) => json!({ "id": id, "file": true, "view": sheet.view }),
+            None => json!({ "id": id, "file": false, "view": null }),
+        };
+        self.script(&format!("window.csview.show({shown})"));
+        if let Some(sheet) = &mut self.tabs.active_mut().content {
+            sheet.forget_sent();
+        }
+        self.tick();
+    }
+
+    /// Draws the tab strip.
+    fn draw_strip(&self) {
+        let strip = sheet::strip(&self.tabs);
+        let active = self.tabs.active_index();
+        self.script(&format!("window.csview.tabs({strip}, {active})"));
+    }
+
+    /// Whether something is still to come for the tab on screen: indexing,
+    /// or rows waiting for it.
     fn busy(&self) -> bool {
-        !self.waiting.is_empty() || self.sent.is_some_and(|progress| !progress.complete)
+        !self.waiting.is_empty()
+            || self
+                .tabs
+                .active()
+                .content
+                .as_ref()
+                .is_some_and(Sheet::indexing)
     }
 
     /// Tells the page how indexing is going, when that changed, and serves
     /// the rows indexing has now reached.
     fn tick(&mut self) {
-        let Some(document) = &self.document else {
+        let tab = self.tabs.active_mut();
+        let id = tab.id();
+        let Some(sheet) = &mut tab.content else {
             return;
         };
-        let progress = document.progress();
-        if self.sent != Some(progress) {
-            self.sent = Some(progress);
-            let message = view::document(document.dialect(), document.header(), &progress);
-            self.script(&format!("window.csview.document({message})"));
+        if let Some(description) = sheet.update() {
+            self.script(&format!("window.csview.document({id}, {description})"));
         }
-        for (first, count) in std::mem::take(&mut self.waiting) {
-            self.rows(first, count);
+        for (first, count) in self.waiting.take() {
+            self.rows(id, first, count);
         }
     }
 
-    /// Sends the page `count` rows from `first`, or keeps the request for
-    /// when indexing reaches them.
-    fn rows(&mut self, first: usize, count: usize) {
-        let Some(document) = &self.document else {
+    /// Sends the page `count` rows from `first` of tab `tab`, or keeps the
+    /// request for when indexing reaches them. A request from a tab that is
+    /// no longer on screen is no longer wanted.
+    fn rows(&mut self, tab: u64, first: usize, count: usize) {
+        let active = self.tabs.active();
+        if active.id() != tab {
+            return;
+        }
+        let Some(sheet) = &active.content else {
             return;
         };
-        if let Some(rows) = document.rows(first, count) {
+        if let Some(rows) = sheet.document.rows(first, count) {
             let rows = serde_json::to_string(&rows).unwrap_or_default();
-            self.script(&format!("window.csview.rows({first}, {rows})"));
+            self.script(&format!("window.csview.rows({tab}, {first}, {rows})"));
         } else {
-            self.waiting.retain(|&waiting| waiting != (first, count));
-            self.waiting.push((first, count));
-            if self.waiting.len() > MAX_WAITING {
-                self.waiting.remove(0);
-            }
+            self.waiting.push(first, count);
         }
     }
 

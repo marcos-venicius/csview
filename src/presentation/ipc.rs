@@ -1,21 +1,69 @@
 //! The messages the page sends to Rust, as JSON objects with a `type`.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-/// A message from the page.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+use crate::application::tabs::Scope;
+
+/// Where the user was in a tab's grid, so that coming back to the tab finds
+/// it as it was left (FR-11). The page reports it as it changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct View {
+    /// The first row on screen, with a fraction for one cut in half.
+    pub top: f64,
+    /// How far the grid is scrolled to the right, in pixels.
+    pub left: f64,
+    /// The active cell's row (counted from 0).
+    pub row: usize,
+    /// The active cell's column (counted from 0).
+    pub column: usize,
+}
+
+/// A message from the page. A tab is named by its place in the strip when
+/// the user pointed at it, and by its id when the page reports on it.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Message {
     /// The page has loaded and can be shown.
     Ready,
     /// The user asked for a file to open.
     Pick,
-    /// The grid needs `count` rows from row `first` (counted from 0).
+    /// The grid of tab `tab` needs `count` rows from row `first` (from 0).
     Rows {
+        /// The tab's id.
+        tab: u64,
         /// The first row.
         first: usize,
         /// How many rows.
         count: usize,
+    },
+    /// Where the user now is in tab `tab`.
+    View {
+        /// The tab's id.
+        tab: u64,
+        /// Where they are.
+        view: View,
+    },
+    /// A new, empty tab, shown.
+    NewTab,
+    /// Show the tab at this place in the strip.
+    SelectTab {
+        /// Its place.
+        index: usize,
+    },
+    /// Close tabs, counted from the one at this place in the strip.
+    CloseTabs {
+        /// Its place.
+        index: usize,
+        /// Which ones.
+        scope: Scope,
+    },
+    /// A tab dragged from one place in the strip to another.
+    MoveTab {
+        /// Where it was.
+        from: usize,
+        /// Where it landed.
+        to: usize,
     },
 }
 
@@ -34,12 +82,53 @@ mod tests {
         assert_eq!(decode(r#"{"type":"ready"}"#), Some(Message::Ready));
         assert_eq!(decode(r#"{"type":"pick"}"#), Some(Message::Pick));
         assert_eq!(
-            decode(r#"{"type":"rows","first":10,"count":128}"#),
+            decode(r#"{"type":"rows","tab":3,"first":10,"count":128}"#),
             Some(Message::Rows {
+                tab: 3,
                 first: 10,
                 count: 128
             })
         );
+        assert_eq!(
+            decode(r#"{"type":"view","tab":2,"view":{"top":4.5,"left":80,"row":7,"column":1}}"#),
+            Some(Message::View {
+                tab: 2,
+                view: View {
+                    top: 4.5,
+                    left: 80.0,
+                    row: 7,
+                    column: 1
+                }
+            })
+        );
+        assert_eq!(decode(r#"{"type":"new-tab"}"#), Some(Message::NewTab));
+        assert_eq!(
+            decode(r#"{"type":"select-tab","index":2}"#),
+            Some(Message::SelectTab { index: 2 })
+        );
+        assert_eq!(
+            decode(r#"{"type":"move-tab","from":0,"to":3}"#),
+            Some(Message::MoveTab { from: 0, to: 3 })
+        );
+    }
+
+    #[test]
+    fn decodes_every_scope() {
+        for (name, scope) in [
+            ("this", Scope::This),
+            ("others", Scope::Others),
+            ("right", Scope::Right),
+            ("left", Scope::Left),
+            ("all", Scope::All),
+        ] {
+            assert_eq!(
+                decode(&format!(
+                    r#"{{"type":"close-tabs","index":1,"scope":"{name}"}}"#
+                )),
+                Some(Message::CloseTabs { index: 1, scope }),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -47,6 +136,22 @@ mod tests {
         assert_eq!(decode(r#"{"type":"explode"}"#), None);
         assert_eq!(decode("ready"), None);
         assert_eq!(decode("{}"), None);
-        assert_eq!(decode(r#"{"type":"rows","first":-1,"count":1}"#), None);
+        assert_eq!(
+            decode(r#"{"type":"rows","tab":1,"first":-1,"count":1}"#),
+            None
+        );
+        assert_eq!(decode(r#"{"type":"rows","first":1,"count":1}"#), None);
+        assert_eq!(
+            decode(r#"{"type":"close-tabs","index":1,"scope":"everything"}"#),
+            None
+        );
+        assert_eq!(
+            decode(r#"{"type":"view","tab":1,"view":{"top":0,"left":0,"row":0}}"#),
+            None
+        );
+        assert_eq!(
+            decode(r#"{"type":"view","tab":1,"view":{"top":0,"left":0,"row":0,"column":0,"x":1}}"#),
+            None
+        );
     }
 }

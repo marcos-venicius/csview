@@ -28,6 +28,9 @@ import {
 
 const $ = (id) => document.getElementById(id);
 
+/** How long the view settles before Rust hears of it, in milliseconds. */
+const REPORT_AFTER = 250;
+
 function element(className, text) {
   const node = document.createElement("div");
   node.className = className;
@@ -47,22 +50,62 @@ export class Grid {
     this.t = t;
     this.count = count;
     this.send = send;
-    this.reset();
     this.frame = 0;
+    this.report = 0;
+    this.reported = "";
+    this.reset(0, null);
     this.listen();
   }
 
-  /** Forgets the open file. */
-  reset() {
+  /**
+   * Forgets the file on screen, to show the one of tab `tab`, where `view`
+   * (presentation/ipc.rs) says the user left it, or from the top.
+   */
+  reset(tab, view) {
+    this.flush();
+    this.tab = tab;
     this.cache = new RowCache();
     this.doc = null;
     this.total = 0;
-    this.top = 0;
-    this.active = { row: 0, column: 0 };
+    this.top = view?.top ?? 0;
+    this.active = { row: view?.row ?? 0, column: view?.column ?? 0 };
+    this.pendingLeft = view?.left ?? 0;
     this.widths = [];
     this.offsets = [0];
     this.measured = false;
     this.focusPending = true;
+    this.reported = JSON.stringify(view ?? this.view());
+  }
+
+  /** Where the user is: what Rust keeps for when they come back. */
+  view() {
+    return {
+      top: this.top,
+      left: this.pendingLeft ?? $("body").scrollLeft,
+      row: this.active.row,
+      column: this.active.column,
+    };
+  }
+
+  /** Tells Rust where the user is, once that has settled for a moment. */
+  reportView() {
+    clearTimeout(this.report);
+    this.report = setTimeout(() => this.flush(), REPORT_AFTER);
+  }
+
+  /** Tells Rust where the user is now, if that changed. */
+  flush() {
+    clearTimeout(this.report);
+    this.report = 0;
+    if (!this.doc) {
+      return;
+    }
+    const view = this.view();
+    const text = JSON.stringify(view);
+    if (text !== this.reported) {
+      this.reported = text;
+      this.send({ type: "view", tab: this.tab, view });
+    }
   }
 
   /** The file's description changed (presentation/view.rs). */
@@ -125,11 +168,18 @@ export class Grid {
     const rows = visibleRows(this.top, visible, this.total);
     const ahead = Math.min(rows.count + BLOCK, this.total - rows.first);
     for (const first of this.cache.missing(rows.first, ahead)) {
-      this.send({ type: "rows", first, count: BLOCK });
+      this.send({ type: "rows", tab: this.tab, first, count: BLOCK });
     }
 
     const width = this.offsets.at(-1);
-    const left = body.scrollLeft;
+    $("sizer").style.width = `${width}px`;
+    // Where the user had scrolled to, once the columns have their widths:
+    // before that the grid may be too narrow to scroll that far.
+    if (this.pendingLeft !== null && (this.measured || this.total === 0)) {
+      body.scrollLeft = this.pendingLeft;
+      this.pendingLeft = null;
+    }
+    const left = this.pendingLeft === null ? body.scrollLeft : 0;
     const shown = visibleColumns(this.offsets, left, body.clientWidth);
     const shift = `translateY(${-rows.offset * ROW_HEIGHT}px)`;
 
@@ -137,7 +187,6 @@ export class Grid {
       "--numbers-width",
       `${numbersWidth(this.count(Math.max(this.total, 1)))}px`,
     );
-    $("sizer").style.width = `${width}px`;
     const header = $("header-inner");
     header.style.width = `${width}px`;
     header.style.transform = `translateX(${-left}px)`;
@@ -183,6 +232,7 @@ export class Grid {
     handle.style.top = `${bar.position}px`;
 
     this.updateBars();
+    this.reportView();
   }
 
   columnsShown(shown, make) {

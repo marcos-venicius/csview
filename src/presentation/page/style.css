@@ -175,39 +175,184 @@ button {
   stroke-linejoin: round;
 }
 
-/* Tab strip. */
+/* Tab strip, adapted from mark. The tabs never wrap or scroll: they shrink
+   together, as a browser's do, and the + after them stays in reach. */
 #tabs {
   display: flex;
   flex: none;
   align-items: flex-end;
   gap: 2px;
-  padding: 6px 8px 0;
+  height: 38px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--edge);
   background: var(--line);
 }
 
-.tab {
+#tabs-list {
   display: flex;
+  flex: 0 1 auto;
+  align-items: flex-end;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
   align-items: center;
-  gap: 8px;
-  min-width: 200px;
+  gap: 6px;
+  width: 200px;
+  /* The floor is the × and the padding round it: a tab too narrow to read
+     can still be closed, and its path is in the tooltip. */
+  min-width: 40px;
+  height: 32px;
   margin-bottom: -1px;
-  padding: 8px 14px;
+  padding: 0 6px 0 14px;
   border: 1px solid transparent;
   border-radius: 8px 8px 0 0;
   color: var(--soft);
+  cursor: pointer;
 }
 
-.tab.active {
+/* A hair between two tabs behind, so their names do not run together. */
+.tab + .tab::before {
+  content: "";
+  position: absolute;
+  top: 25%;
+  left: 0;
+  width: 1px;
+  height: 50%;
+  background: var(--edge);
+}
+
+.tab:hover::before,
+.tab:hover + .tab::before,
+.tab[aria-selected="true"]::before,
+.tab[aria-selected="true"] + .tab::before,
+.tab.dragging::before,
+.tab.dragging + .tab::before {
+  display: none;
+}
+
+.tab:hover {
+  background: var(--panel);
+  color: var(--fg);
+}
+
+.tab[aria-selected="true"] {
   border-color: var(--edge);
   border-bottom-color: var(--bg);
   background: var(--bg);
   color: var(--fg);
   font-weight: 500;
+  cursor: default;
 }
 
-#tabs .icon {
-  margin-bottom: 3px;
+.tab-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Lifted off the strip while dragged, following the pointer by a transform
+   that dom/tabs.js sets. */
+.tab.dragging {
+  z-index: 1;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  color: var(--fg);
+  opacity: 0.9;
+  cursor: grabbing;
+}
+
+/* The tabs passed slide out of the way, and the dragged one slides into its
+   place when let go; DRAG_SETTLE in dom/tabs.js waits this long. */
+:root[data-tab-dragging] .tab:not(.dragging),
+.tab.settling {
+  transition: transform 0.15s ease;
+}
+
+:root[data-tab-dragging],
+:root[data-tab-dragging] * {
+  cursor: grabbing;
+}
+
+.tab-close {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tab-close:disabled {
+  color: var(--ws);
+  cursor: default;
+}
+
+.tab-close:enabled:hover,
+.tab-close:enabled:focus-visible {
+  background: var(--edge);
+  color: var(--fg);
+}
+
+#tabs-new {
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+
+/* What a right click on a tab opens, under the pointer. */
+#tab-menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+#tab-menu[hidden] {
+  display: none;
+}
+
+#tab-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+#tab-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+#tab-menu button:enabled:hover,
+#tab-menu button:enabled:focus-visible {
+  background: var(--strong);
 }
 
 /* Toolbar. */
@@ -219,13 +364,6 @@ button {
   gap: 2px;
   padding: 4px 8px;
   border-bottom: 1px solid var(--edge);
-}
-
-#toolbar .separator {
-  width: 1px;
-  height: 20px;
-  margin: 0 6px;
-  background: var(--edge);
 }
 
 #toolbar .end {

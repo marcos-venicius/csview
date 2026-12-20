@@ -7,6 +7,7 @@ pub mod drop;
 pub mod i18n;
 pub mod ipc;
 pub mod protocol;
+pub mod sheet;
 pub mod shortcuts;
 pub mod view;
 #[cfg(target_os = "linux")]

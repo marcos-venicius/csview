@@ -17,36 +17,24 @@
   </head>
   <body>
     <nav id="tabs" data-i18n-label="tabs.label">
-      <div class="tab active"><span data-i18n="tabs.new_tab"></span></div>
-      <button class="icon" type="button" data-action="new_tab" disabled>
+      <div id="tabs-list" role="tablist"></div>
+      <button id="tabs-new" class="icon" type="button" data-action="new_tab">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
       </button>
     </nav>
+    <div id="tab-menu" role="menu" hidden>
+      <button type="button" role="menuitem" value="this" data-i18n="tabs.menu.this"></button>
+      <button type="button" role="menuitem" value="others" data-i18n="tabs.menu.others"></button>
+      <button type="button" role="menuitem" value="right" data-i18n="tabs.menu.right"></button>
+      <button type="button" role="menuitem" value="left" data-i18n="tabs.menu.left"></button>
+      <button type="button" role="menuitem" value="all" data-i18n="tabs.menu.all"></button>
+    </div>
 
     <div id="toolbar" role="toolbar" data-i18n-label="toolbar.label">
       <button class="icon" type="button" data-action="open">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M3 18V6a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v2" />
           <path d="M3 18l2.4-6.6A2 2 0 0 1 7.3 10H21l-2.6 7.2A2 2 0 0 1 16.5 18.6H4z" />
-        </svg>
-      </button>
-      <button class="icon" type="button" data-action="save" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 1-2z" />
-          <path d="M8 3v5h7V3M8 21v-7h8v7" />
-        </svg>
-      </button>
-      <span class="separator"></span>
-      <button class="icon" type="button" data-action="undo" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M9 14L4 9l5-5" />
-          <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-        </svg>
-      </button>
-      <button class="icon" type="button" data-action="redo" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M15 14l5-5-5-5" />
-          <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
         </svg>
       </button>
       <button class="icon end" type="button" data-action="settings" disabled>

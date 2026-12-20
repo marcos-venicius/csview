@@ -5,7 +5,9 @@
 import { numberFormat } from "../lib/format.js";
 import { translator } from "../lib/i18n.js";
 import { matches, tooltip } from "../lib/keys.js";
+import { cycle } from "../lib/tabs.js";
 import { Grid } from "./grid.js";
+import { TabStrip } from "./tabs.js";
 
 const strings = JSON.parse(document.getElementById("strings").textContent);
 const shortcuts = JSON.parse(document.getElementById("shortcuts").textContent);
@@ -17,11 +19,30 @@ function send(message) {
 }
 
 const grid = new Grid(t, numberFormat(document.documentElement.lang), send);
+const strip = new TabStrip(t, send, () => grid.flush());
+
+/** The id of the tab on screen: replies for any other are stale. */
+let shown = 0;
 
 /** What each action does, for the actions the page handles so far. */
 const actions = {
   open: () => send({ type: "pick" }),
+  new_tab: () => strip.add(),
+  close_tab: () => strip.close(strip.active),
+  next_tab: () => strip.select(cycle(strip.active, strip.list.length, 1)),
+  previous_tab: () => strip.select(cycle(strip.active, strip.list.length, -1)),
 };
+
+/** The start screen, for a tab with no file. */
+function showStart() {
+  document.getElementById("grid").hidden = true;
+  document.getElementById("editbar").hidden = true;
+  document.getElementById("start").hidden = false;
+  for (const span of document.querySelectorAll("#status span")) {
+    span.textContent = "";
+  }
+  document.getElementById("status-text").textContent = t("status.no_file");
+}
 
 function translate() {
   for (const element of document.querySelectorAll("[data-i18n]")) {
@@ -68,18 +89,34 @@ document.addEventListener("keydown", (event) => {
 
 /** What Rust calls (see presentation/window.rs). */
 window.csview = {
-  /** A new file is open: forget the last one. Its description follows. */
-  opened() {
-    grid.reset();
-    document.getElementById("status-notice").textContent = "";
+  /** The tab strip (presentation/sheet.rs, `strip`) and the tab shown. */
+  tabs(list, active) {
+    strip.draw(list, active);
   },
-  /** The open file's description, sent again as indexing goes on. */
-  document(doc) {
-    grid.setDocument(doc);
+  /**
+   * Show a tab: `{ id, file, view }`. A tab with a file has its description
+   * follow; one without shows the start screen.
+   */
+  show(tab) {
+    shown = tab.id;
+    grid.reset(tab.id, tab.view);
+    if (tab.file) {
+      document.getElementById("status-notice").textContent = "";
+    } else {
+      showStart();
+    }
   },
-  /** Rows the grid asked for. */
-  rows(first, rows) {
-    grid.setRows(first, rows);
+  /** Tab `tab`'s description, sent again as indexing goes on. */
+  document(tab, doc) {
+    if (tab === shown) {
+      grid.setDocument(doc);
+    }
+  },
+  /** Rows the grid of tab `tab` asked for. */
+  rows(tab, first, rows) {
+    if (tab === shown) {
+      grid.setRows(first, rows);
+    }
   },
   /** Something failed: say so in the status bar, until the next file. */
   failed(message) {

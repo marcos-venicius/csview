@@ -88,5 +88,10 @@
   "cli.error.binary": "'{path}' não é um arquivo CSV: ele contém dados binários",
   "status.binary": "{file} não é um arquivo CSV: ele contém dados binários",
   "status.not_a_file": "{file} não é um arquivo",
-  "start.drop_here": "Solte para abrir"
+  "start.drop_here": "Solte para abrir",
+  "tabs.menu.this": "Fechar",
+  "tabs.menu.others": "Fechar outras abas",
+  "tabs.menu.right": "Fechar abas à direita",
+  "tabs.menu.left": "Fechar abas à esquerda",
+  "tabs.menu.all": "Fechar todas as abas"
 }

@@ -23,6 +23,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/style.css", CSS, include_bytes!("page/style.css")),
     ("/dom/app.js", JS, include_bytes!("page/dom/app.js")),
     ("/dom/grid.js", JS, include_bytes!("page/dom/grid.js")),
+    ("/dom/tabs.js", JS, include_bytes!("page/dom/tabs.js")),
     ("/lib/format.js", JS, include_bytes!("page/lib/format.js")),
     ("/lib/i18n.js", JS, include_bytes!("page/lib/i18n.js")),
     ("/lib/keys.js", JS, include_bytes!("page/lib/keys.js")),
@@ -36,6 +37,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("page/lib/rowcache.js"),
     ),
+    ("/lib/tabs.js", JS, include_bytes!("page/lib/tabs.js")),
     (
         "/lib/viewport.js",
         JS,
