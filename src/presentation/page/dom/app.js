@@ -85,6 +85,13 @@ window.csview = {
   failed(message) {
     document.getElementById("status-notice").textContent = message;
   },
+  /** Files are being dragged over the window, or no longer are. */
+  dragging(over) {
+    document.body.toggleAttribute("data-dragging", over);
+    document.getElementById("start-heading").textContent = t(
+      over ? "start.drop_here" : "start.heading",
+    );
+  },
 };
 
 translate();

@@ -3,6 +3,7 @@
 //! state into what the page shows; it holds no business logic.
 
 pub mod cli;
+pub mod drop;
 pub mod i18n;
 pub mod ipc;
 pub mod protocol;

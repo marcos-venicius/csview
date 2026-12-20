@@ -86,5 +86,7 @@
   "encoding.windows-1252": "Windows-1252",
   "cli.error.unreadable": "não foi possível ler '{path}': {reason}",
   "cli.error.binary": "'{path}' não é um arquivo CSV: ele contém dados binários",
-  "status.binary": "{file} não é um arquivo CSV: ele contém dados binários"
+  "status.binary": "{file} não é um arquivo CSV: ele contém dados binários",
+  "status.not_a_file": "{file} não é um arquivo",
+  "start.drop_here": "Solte para abrir"
 }

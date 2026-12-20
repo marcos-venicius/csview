@@ -377,6 +377,7 @@ kbd {
   flex: 1;
   grid-template-columns: var(--numbers-width, 64px) minmax(0, 1fr) 12px;
   grid-template-rows: 32px minmax(0, 1fr);
+  position: relative;
   min-height: 0;
   font-size: 13px;
 }
@@ -488,4 +489,21 @@ kbd {
 #thumb:hover,
 #thumb.dragging {
   background: var(--dim);
+}
+
+/* Files dragged over the window (presentation/window.rs drives it). */
+body[data-dragging] #start .drop {
+  border-color: var(--accent);
+  background: var(--selection);
+}
+
+/* A layer of its own, above the header, the row numbers and the corner,
+   which would otherwise paint over an outline of the grid's. */
+body[data-dragging] #grid::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 2px dashed var(--accent);
+  pointer-events: none;
 }

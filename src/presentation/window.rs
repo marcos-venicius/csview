@@ -16,8 +16,9 @@ use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder};
 use wry::http::Response as HttpResponse;
-use wry::{WebView, WebViewBuilder};
+use wry::{DragDropEvent, WebView, WebViewBuilder};
 
+use super::drop::{self, Dropped};
 use super::i18n::Strings;
 use super::ipc::{self, Message};
 use super::protocol::{self, SCHEME};
@@ -80,6 +81,10 @@ enum UserEvent {
     Page(Message),
     /// Show the window whether the page has answered or not.
     Reveal,
+    /// Files are over the window, or have stopped being.
+    Dragging(bool),
+    /// Files were dropped on the window.
+    Dropped(Vec<PathBuf>),
 }
 
 /// Opens the window and runs until it is closed.
@@ -140,6 +145,10 @@ pub fn run(launch: Launch) -> Result<(), String> {
                 app.rows(first, count);
             }
             Event::UserEvent(UserEvent::Reveal) => app.reveal(),
+            Event::UserEvent(UserEvent::Dragging(over)) => {
+                app.script(&format!("window.csview.dragging({over})"));
+            }
+            Event::UserEvent(UserEvent::Dropped(paths)) => app.dropped(&paths),
             _ => {}
         }
         if *control_flow != ControlFlow::Exit {
@@ -261,6 +270,21 @@ impl App {
         }
     }
 
+    /// Files were dropped on the window.
+    fn dropped(&mut self, paths: &[PathBuf]) {
+        match drop::choose(paths, Path::is_file) {
+            Some(Dropped::Open(path)) => self.open(&path),
+            Some(Dropped::NotAFile(path)) => {
+                let message = self.strings.fill(
+                    "status.not_a_file",
+                    &[("file", &path.display().to_string())],
+                );
+                self.call("failed", &message);
+            }
+            None => {}
+        }
+    }
+
     /// Whether something is still to come: indexing, or rows waiting for it.
     fn busy(&self) -> bool {
         !self.waiting.is_empty() || self.sent.is_some_and(|progress| !progress.complete)
@@ -319,6 +343,7 @@ fn build_webview(
     proxy: EventLoopProxy<UserEvent>,
 ) -> wry::Result<WebView> {
     let origin = protocol::url("/");
+    let dragged = proxy.clone();
     let builder = WebViewBuilder::new()
         .with_custom_protocol(SCHEME.to_owned(), move |_id, request| {
             let response = protocol::serve(request.uri().path(), &shell);
@@ -333,6 +358,25 @@ fn build_webview(
             if let Some(message) = ipc::decode(request.body()) {
                 proxy.send_event(UserEvent::Page(message)).ok();
             }
+        })
+        // Only Rust learns where a dropped file is: the page would get a File
+        // with no path. Installing this handler turns the page's own drag
+        // events off, so the highlight is driven from here too.
+        .with_drag_drop_handler(move |event| {
+            let event = match event {
+                DragDropEvent::Enter { .. } => Some(UserEvent::Dragging(true)),
+                DragDropEvent::Leave => Some(UserEvent::Dragging(false)),
+                DragDropEvent::Drop { paths, .. } => Some(UserEvent::Dropped(paths)),
+                _ => None,
+            };
+            if let Some(event) = event {
+                if matches!(event, UserEvent::Dropped(_)) {
+                    dragged.send_event(UserEvent::Dragging(false)).ok();
+                }
+                dragged.send_event(event).ok();
+            }
+            // Claim the drop, or the webview would navigate to the file.
+            true
         })
         // The page never leaves itself.
         .with_navigation_handler(move |url| url.starts_with(&origin))
