@@ -20,10 +20,15 @@ use csview::presentation::window::{self, Launch};
 
 fn main() -> ExitCode {
     let environment = |name: &str| std::env::var(name).ok();
-    let settings = xdg::config_dir(environment)
-        .map(|dir| TomlStore::<Settings>::new(dir.join("config.toml")).load())
-        .unwrap_or_default();
-    let language = settings.language_or(Language::from_environment(environment));
+    // Without a home folder there is nowhere to keep anything: settings and
+    // the window's size then live only as long as the run.
+    let nowhere = || PathBuf::from("/dev/null");
+    let settings_store = TomlStore::<Settings>::new(
+        xdg::config_dir(environment).map_or_else(nowhere, |dir| dir.join("config.toml")),
+    );
+    let settings = settings_store.load();
+    let system_language = Language::from_environment(environment);
+    let language = settings.language_or(system_language);
     let strings = Strings::new(language);
 
     let invocation = match cli::parse(std::env::args_os().skip(1), Path::is_file) {
@@ -51,10 +56,7 @@ fn main() -> ExitCode {
         window::detach();
     }
 
-    // Without a home folder there is nowhere to keep the window's size; it
-    // then lives only as long as the run.
-    let state_path = xdg::state_dir(environment)
-        .map_or_else(|| PathBuf::from("/dev/null"), |dir| dir.join("state.toml"));
+    let state_path = xdg::state_dir(environment).map_or_else(nowhere, |dir| dir.join("state.toml"));
     let launch = Launch {
         files: invocation
             .files
@@ -62,8 +64,9 @@ fn main() -> ExitCode {
             .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.clone()))
             .collect(),
         overrides: invocation.overrides,
-        language,
-        theme: settings.theme,
+        settings,
+        system_language,
+        settings_store: Box::new(settings_store),
         state: Box::new(TomlStore::<State>::new(state_path)),
     };
     match window::run(launch) {

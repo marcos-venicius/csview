@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::application::settings::{Language, Theme};
 use crate::application::tabs::Scope;
 
 /// Where the user was in a tab's grid, so that coming back to the tab finds
@@ -65,6 +66,15 @@ pub enum Message {
         /// Where it landed.
         to: usize,
     },
+    /// The user chose a language or a theme in the settings.
+    Settings {
+        /// The language chosen, if that is what changed.
+        #[serde(default)]
+        language: Option<Language>,
+        /// The theme chosen, if that is what changed.
+        #[serde(default)]
+        theme: Option<Theme>,
+    },
 }
 
 /// The message in `body`, or `None` for anything that is not one.
@@ -110,6 +120,26 @@ mod tests {
             decode(r#"{"type":"move-tab","from":0,"to":3}"#),
             Some(Message::MoveTab { from: 0, to: 3 })
         );
+    }
+
+    #[test]
+    fn decodes_settings() {
+        assert_eq!(
+            decode(r#"{"type":"settings","language":"pt-BR"}"#),
+            Some(Message::Settings {
+                language: Some(Language::PtBr),
+                theme: None
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"settings","theme":"sereno-light"}"#),
+            Some(Message::Settings {
+                language: None,
+                theme: Some(Theme::SerenoLight)
+            })
+        );
+        assert_eq!(decode(r#"{"type":"settings","theme":"neon"}"#), None);
+        assert_eq!(decode(r#"{"type":"settings","language":"fr-FR"}"#), None);
     }
 
     #[test]

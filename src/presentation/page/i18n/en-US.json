@@ -93,5 +93,16 @@
   "tabs.menu.others": "Close other tabs",
   "tabs.menu.right": "Close tabs to the right",
   "tabs.menu.left": "Close tabs to the left",
-  "tabs.menu.all": "Close all tabs"
+  "tabs.menu.all": "Close all tabs",
+  "settings.title": "Settings",
+  "settings.language": "Language",
+  "settings.language.pt-BR": "Português (Brasil)",
+  "settings.language.en-US": "English (US)",
+  "settings.language_note": "Until you choose one, csview follows the system language.",
+  "settings.theme": "Theme",
+  "settings.theme.sereno-dark": "Sereno Dark",
+  "settings.theme.sereno-light": "Sereno Light",
+  "settings.theme.system": "System",
+  "settings.footer": "Changes apply right away, in every tab.",
+  "settings.close": "Close"
 }

@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::application::document::Progress;
+use crate::application::settings::{Language, Settings};
 use crate::domain::columns::{column_letters, column_titles};
 use crate::domain::dialect::{Dialect, Encoding};
 
@@ -48,6 +49,17 @@ const fn encoding_name(encoding: Encoding) -> &'static str {
         Encoding::Utf8 { bom: true } => "utf-8-bom",
         Encoding::Windows1252 => "windows-1252",
     }
+}
+
+/// The settings as the settings screen shows them: the language in use,
+/// whether it was chosen (or follows the system's, `system`), and the theme.
+#[must_use]
+pub fn settings(settings: Settings, system: Language) -> Value {
+    json!({
+        "language": settings.language_or(system).tag(),
+        "chosen": settings.language.is_some(),
+        "theme": settings.theme,
+    })
 }
 
 #[cfg(test)]
@@ -130,5 +142,23 @@ mod tests {
         let value = document(tab, None, &progress(1000, true));
         assert_eq!(value["delimiter"], "\t");
         assert_eq!(value["columns"][0]["title"], "A");
+    }
+
+    #[test]
+    fn settings_as_the_screen_shows_them() {
+        use crate::application::settings::Theme;
+
+        assert_eq!(
+            settings(Settings::default(), Language::PtBr),
+            json!({ "language": "pt-BR", "chosen": false, "theme": "system" })
+        );
+        let chosen = Settings {
+            language: Some(Language::EnUs),
+            theme: Theme::SerenoDark,
+        };
+        assert_eq!(
+            settings(chosen, Language::PtBr),
+            json!({ "language": "en-US", "chosen": true, "theme": "sereno-dark" })
+        );
     }
 }

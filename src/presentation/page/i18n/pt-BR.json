@@ -93,5 +93,16 @@
   "tabs.menu.others": "Fechar outras abas",
   "tabs.menu.right": "Fechar abas à direita",
   "tabs.menu.left": "Fechar abas à esquerda",
-  "tabs.menu.all": "Fechar todas as abas"
+  "tabs.menu.all": "Fechar todas as abas",
+  "settings.title": "Configurações",
+  "settings.language": "Idioma",
+  "settings.language.pt-BR": "Português (Brasil)",
+  "settings.language.en-US": "English (US)",
+  "settings.language_note": "Até você escolher um, o csview segue o idioma do sistema.",
+  "settings.theme": "Tema",
+  "settings.theme.sereno-dark": "Sereno Dark",
+  "settings.theme.sereno-light": "Sereno Light",
+  "settings.theme.system": "Sistema",
+  "settings.footer": "As mudanças valem na hora, em todas as abas.",
+  "settings.close": "Fechar"
 }

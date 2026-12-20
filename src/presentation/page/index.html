@@ -37,7 +37,7 @@
           <path d="M3 18l2.4-6.6A2 2 0 0 1 7.3 10H21l-2.6 7.2A2 2 0 0 1 16.5 18.6H4z" />
         </svg>
       </button>
-      <button class="icon end" type="button" data-action="settings" disabled>
+      <button class="icon end" type="button" data-action="settings">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" />
           <circle cx="15" cy="6" r="2" />
@@ -84,5 +84,84 @@
       <span id="status-delimiter"></span>
       <span id="status-encoding"></span>
     </footer>
+
+    <div id="settings" class="modal" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <header>
+          <!-- biome-ignore lint/a11y/useHeadingContent: app.js fills it from the translation files -->
+          <h2 id="settings-title" data-i18n="settings.title"></h2>
+          <button class="icon" type="button" data-close data-i18n-label="settings.close">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </header>
+        <fieldset>
+          <legend data-i18n="settings.language"></legend>
+          <!-- biome-ignore lint/a11y/noLabelWithoutControl: its text comes from the translation files -->
+          <label class="choice">
+            <input type="radio" name="language" value="pt-BR" />
+            <span data-i18n="settings.language.pt-BR"></span>
+          </label>
+          <!-- biome-ignore lint/a11y/noLabelWithoutControl: its text comes from the translation files -->
+          <label class="choice">
+            <input type="radio" name="language" value="en-US" />
+            <span data-i18n="settings.language.en-US"></span>
+          </label>
+          <p id="settings-language-note" class="faint" data-i18n="settings.language_note"></p>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.theme"></legend>
+          <div class="themes">
+          <!-- biome-ignore lint/a11y/noLabelWithoutControl: its text comes from the translation files -->
+          <label class="theme-card">
+            <input type="radio" name="theme" value="sereno-dark" />
+            <span class="previews">
+              <span class="preview" data-palette="sereno-dark" aria-hidden="true">
+                <span class="preview-head"></span>
+                <span class="preview-row"></span>
+                <span class="preview-row"><span class="preview-cell"></span></span>
+                <span class="preview-row"></span>
+              </span>
+            </span>
+            <span data-i18n="settings.theme.sereno-dark"></span>
+          </label>
+          <!-- biome-ignore lint/a11y/noLabelWithoutControl: its text comes from the translation files -->
+          <label class="theme-card">
+            <input type="radio" name="theme" value="sereno-light" />
+            <span class="previews">
+              <span class="preview" data-palette="sereno-light" aria-hidden="true">
+                <span class="preview-head"></span>
+                <span class="preview-row"></span>
+                <span class="preview-row"><span class="preview-cell"></span></span>
+                <span class="preview-row"></span>
+              </span>
+            </span>
+            <span data-i18n="settings.theme.sereno-light"></span>
+          </label>
+          <!-- biome-ignore lint/a11y/noLabelWithoutControl: its text comes from the translation files -->
+          <label class="theme-card">
+            <input type="radio" name="theme" value="system" />
+            <span class="previews">
+              <span class="preview" data-palette="sereno-light" aria-hidden="true">
+                <span class="preview-head"></span>
+                <span class="preview-row"></span>
+                <span class="preview-row"><span class="preview-cell"></span></span>
+                <span class="preview-row"></span>
+              </span><span class="preview" data-palette="sereno-dark" aria-hidden="true">
+                <span class="preview-head"></span>
+                <span class="preview-row"></span>
+                <span class="preview-row"><span class="preview-cell"></span></span>
+                <span class="preview-row"></span>
+              </span>
+            </span>
+            <span data-i18n="settings.theme.system"></span>
+          </label>
+          </div>
+        </fieldset>
+        <footer>
+          <span class="faint" data-i18n="settings.footer"></span>
+          <button class="primary" type="button" data-close data-i18n="settings.close"></button>
+        </footer>
+      </div>
+    </div>
   </body>
 </html>

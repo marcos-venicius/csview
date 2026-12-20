@@ -104,11 +104,50 @@ impl Settings {
     pub fn language_or(self, system: Language) -> Language {
         self.language.unwrap_or(system)
     }
+
+    /// These settings with what the user just chose: a language, a theme,
+    /// or both. A language once chosen stays chosen.
+    #[must_use]
+    pub fn with(self, language: Option<Language>, theme: Option<Theme>) -> Self {
+        Self {
+            language: language.or(self.language),
+            theme: theme.unwrap_or(self.theme),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_choice_changes_only_what_it_names() {
+        let start = Settings::default();
+        let pt = start.with(Some(Language::PtBr), None);
+        assert_eq!(
+            pt,
+            Settings {
+                language: Some(Language::PtBr),
+                theme: Theme::System
+            }
+        );
+        let dark = pt.with(None, Some(Theme::SerenoDark));
+        assert_eq!(
+            dark,
+            Settings {
+                language: Some(Language::PtBr),
+                theme: Theme::SerenoDark
+            }
+        );
+        assert_eq!(dark.with(None, None), dark);
+        assert_eq!(
+            dark.with(Some(Language::EnUs), Some(Theme::SerenoLight)),
+            Settings {
+                language: Some(Language::EnUs),
+                theme: Theme::SerenoLight
+            }
+        );
+    }
 
     fn environment(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let pairs: Vec<(String, String)> = pairs

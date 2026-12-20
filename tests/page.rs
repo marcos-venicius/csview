@@ -156,7 +156,7 @@ fn both_dark_palettes_agree() {
             .collect()
     };
     let system = block(":root:not([data-theme]) {");
-    let chosen = block(":root[data-theme=\"sereno-dark\"] {");
+    let chosen = block(":root[data-theme=\"sereno-dark\"],\n[data-palette=\"sereno-dark\"] {");
     assert!(system.len() > 10);
     assert_eq!(system, chosen);
 }

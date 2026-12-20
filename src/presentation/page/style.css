@@ -50,8 +50,11 @@
    names beside them. Sereno Light is the floor; Sereno Dark is written twice,
    once for the system asking for dark with no theme chosen and once for the
    theme chosen outright, and the two blocks must stay identical (a test in
-   protocol.rs checks it). Nothing but colours lives in these blocks. */
-:root {
+   tests/page.rs checks it). The settings screen's previews show a palette
+   whatever the theme, through `data-palette`. Nothing but colours lives in
+   these blocks. */
+:root,
+[data-palette="sereno-light"] {
   --bg: #f6f4f0; /* bg */
   --line: #efeee8; /* line */
   --panel: #ebe9e4; /* panel */
@@ -89,7 +92,8 @@
   }
 }
 
-:root[data-theme="sereno-dark"] {
+:root[data-theme="sereno-dark"],
+[data-palette="sereno-dark"] {
   --bg: #171a1d; /* bg */
   --line: #1c2024; /* line */
   --panel: #1d2125; /* panel */
@@ -644,4 +648,165 @@ body[data-dragging] #grid::after {
   z-index: 1;
   border: 2px dashed var(--accent);
   pointer-events: none;
+}
+
+/* Settings: a modal over the dimmed app. */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--backdrop);
+}
+
+.modal[hidden] {
+  display: none;
+}
+
+.dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+.dialog header,
+.dialog footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 12px 20px;
+}
+
+.dialog header {
+  border-bottom: 1px solid var(--edge);
+}
+
+.dialog footer {
+  padding: 12px 20px;
+  border-top: 1px solid var(--edge);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.dialog fieldset {
+  margin: 0;
+  padding: 18px 20px 6px;
+  border: 0;
+}
+
+/* A legend is drawn on the fieldset's top border, out of its padding;
+   floated, it takes its place in the flow like any heading. */
+.dialog legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 0;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* Below the floated legend, never beside it. */
+.choice {
+  clear: both;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.dialog input[type="radio"] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.dialog .faint {
+  margin: 6px 0 0;
+  color: var(--dim);
+}
+
+.themes {
+  clear: both;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding-bottom: 12px;
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.theme-card:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.theme-card:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The radio itself is the whole card. */
+.theme-card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.previews {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+}
+
+.preview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  height: 56px;
+  background: var(--bg);
+}
+
+.preview-head {
+  height: 12px;
+  border-bottom: 1px solid var(--edge);
+  background: var(--panel);
+}
+
+.preview-row {
+  position: relative;
+  height: 12px;
+  border-bottom: 1px solid var(--edge);
+}
+
+.preview-cell {
+  position: absolute;
+  top: -1px;
+  left: 30%;
+  width: 40%;
+  height: 13px;
+  background: var(--selection);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }

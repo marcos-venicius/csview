@@ -21,13 +21,14 @@ use wry::http::Response as HttpResponse;
 use wry::{DragDropEvent, WebView, WebViewBuilder};
 
 use super::drop::{self, Dropped};
-use super::i18n::Strings;
+use super::i18n::{self, Strings};
 use super::ipc::{self, Message, View};
 use super::protocol::{self, SCHEME};
 use super::sheet::{self, Sheet, Waiting};
+use super::view;
 use crate::application::document::{Document, OpenError};
 use crate::application::ports::Store;
-use crate::application::settings::{Language, Theme};
+use crate::application::settings::{Language, Settings, Theme};
 use crate::application::state::{Geometry, State};
 use crate::application::tabs::{Closed, Opening, Scope, Tabs};
 use crate::domain::detect::Overrides;
@@ -54,10 +55,13 @@ pub struct Launch {
     pub files: Vec<PathBuf>,
     /// The parts of the dialect given on the command line.
     pub overrides: Overrides,
-    /// The interface language.
-    pub language: Language,
-    /// The theme.
-    pub theme: Theme,
+    /// The settings, as read at start.
+    pub settings: Settings,
+    /// The system's language, which the interface follows until the user
+    /// chooses one.
+    pub system_language: Language,
+    /// Where the settings are kept.
+    pub settings_store: Box<dyn Store<Settings>>,
     /// Where the window's size is kept between runs.
     pub state: Box<dyn Store<State>>,
 }
@@ -67,8 +71,8 @@ impl std::fmt::Debug for Launch {
         f.debug_struct("Launch")
             .field("files", &self.files)
             .field("overrides", &self.overrides)
-            .field("language", &self.language)
-            .field("theme", &self.theme)
+            .field("settings", &self.settings)
+            .field("system_language", &self.system_language)
             .finish_non_exhaustive()
     }
 }
@@ -92,8 +96,9 @@ enum UserEvent {
 ///
 /// When the window or the webview cannot be created.
 pub fn run(launch: Launch) -> Result<(), String> {
-    let strings = Strings::new(launch.language);
-    let shell = protocol::shell(launch.language, launch.theme);
+    let language = launch.settings.language_or(launch.system_language);
+    let strings = Strings::new(language);
+    let shell = protocol::shell(language, launch.settings.theme);
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -117,6 +122,9 @@ pub fn run(launch: Launch) -> Result<(), String> {
         pending: launch.files,
         tabs: Tabs::new(),
         waiting: Waiting::default(),
+        settings: launch.settings,
+        system_language: launch.system_language,
+        settings_store: launch.settings_store,
         state: launch.state,
         answered: false,
     };
@@ -167,6 +175,9 @@ struct App {
     tabs: Tabs<Sheet>,
     /// Rows the tab on screen asked for before indexing reached them.
     waiting: Waiting,
+    settings: Settings,
+    system_language: Language,
+    settings_store: Box<dyn Store<Settings>>,
     state: Box<dyn Store<State>>,
     /// Whether the page has said it is ready.
     answered: bool,
@@ -184,13 +195,60 @@ impl App {
             Message::SelectTab { index } => self.select_tab(index),
             Message::CloseTabs { index, scope } => self.close_tabs(index, scope),
             Message::MoveTab { from, to } => self.move_tab(from, to),
+            Message::Settings { language, theme } => self.change_settings(language, theme),
         }
+    }
+
+    /// The user chose a language or a theme: keep it, and apply it at once,
+    /// in every tab (FR-61).
+    fn change_settings(&mut self, language: Option<Language>, theme: Option<Theme>) {
+        let before = self.settings;
+        let after = before.with(language, theme);
+        if after == before {
+            return;
+        }
+        self.settings = after;
+        // A failure to write it only costs the choice at the next start.
+        self.settings_store.save(&after).ok();
+        if after.theme != before.theme {
+            let attribute = serde_json::to_string(&after.theme.attribute()).unwrap_or_default();
+            self.script(&format!("window.csview.theme({attribute})"));
+        }
+        let language = after.language_or(self.system_language);
+        if language != before.language_or(self.system_language) {
+            self.strings = Strings::new(language);
+            self.script(&format!(
+                "window.csview.language({}, {})",
+                serde_json::to_string(language.tag()).unwrap_or_default(),
+                i18n::source(language)
+            ));
+            self.set_title();
+        }
+        self.send_settings();
+    }
+
+    /// Tells the settings screen what the settings are.
+    fn send_settings(&self) {
+        let settings = view::settings(self.settings, self.system_language);
+        self.script(&format!("window.csview.settings({settings})"));
+    }
+
+    /// Names the window after the file on screen.
+    fn set_title(&self) {
+        let title = match &self.tabs.active().content {
+            Some(sheet) => self
+                .strings
+                .fill("app.title_with_file", &[("file", &sheet.name())]),
+            None => self.strings.text("app.name").to_owned(),
+        };
+        self.window.set_title(&title);
     }
 
     /// The page has loaded: show the window and open the files it was given.
     fn ready(&mut self) {
         self.answered = true;
         self.reveal();
+        self.send_settings();
         let files = std::mem::take(&mut self.pending);
         // With no file to open, or none that opened, the empty tab the
         // window starts with is what shows.
@@ -366,15 +424,9 @@ impl App {
     fn show(&mut self) {
         self.waiting.take();
         self.draw_strip();
+        self.set_title();
         let tab = self.tabs.active();
         let id = tab.id();
-        let title = match &tab.content {
-            Some(sheet) => self
-                .strings
-                .fill("app.title_with_file", &[("file", &sheet.name())]),
-            None => self.strings.text("app.name").to_owned(),
-        };
-        self.window.set_title(&title);
         let shown = match &tab.content {
             Some(sheet) => json!({ "id": id, "file": true, "view": sheet.view }),
             None => json!({ "id": id, "file": false, "view": null }),
