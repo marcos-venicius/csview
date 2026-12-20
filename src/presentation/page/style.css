@@ -579,6 +579,11 @@ kbd {
   left: 0;
 }
 
+/* The titles are as tall as the header: they fill it, so it needs a height. */
+#header-inner {
+  height: 100%;
+}
+
 #numbers {
   position: relative;
   overflow: hidden;
