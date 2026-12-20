@@ -1,7 +1,9 @@
-//! What csview remembers between runs that is not a setting (FR-62): for now,
-//! the size of the window.
+//! What csview remembers between runs that is not a setting (FR-62): the
+//! size of the window and the files opened most recently.
 
 use serde::{Deserialize, Serialize};
+
+use super::recent::Recent;
 
 /// The smallest window worth restoring, in logical pixels. A remembered size
 /// below it is a mistake rather than a choice.
@@ -33,12 +35,15 @@ impl Geometry {
 }
 
 /// What `state.toml` holds.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
     /// The window as it was last closed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<Geometry>,
+    /// The files opened most recently, the latest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<Recent>,
 }
 
 #[cfg(test)]
@@ -90,11 +95,16 @@ mod tests {
     fn state_round_trips_through_toml() {
         let state = State {
             window: Some(geometry(1100.5, 820.0)),
+            recent: vec![Recent {
+                path: "/data/a.csv".into(),
+                opened: 1_766_000_000,
+            }],
         };
         let text = toml::to_string(&state).unwrap();
         assert_eq!(
             text,
-            "[window]\nwidth = 1100.5\nheight = 820.0\nmaximized = true\n"
+            "[window]\nwidth = 1100.5\nheight = 820.0\nmaximized = true\n\n\
+             [[recent]]\npath = \"/data/a.csv\"\nopened = 1766000000\n"
         );
         assert_eq!(toml::from_str::<State>(&text).unwrap(), state);
         assert_eq!(toml::to_string(&State::default()).unwrap(), "");

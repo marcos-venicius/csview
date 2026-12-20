@@ -1,8 +1,11 @@
 //! What Rust tells the page about an open file, as the JSON the page reads.
 
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use crate::application::document::Progress;
+use crate::application::recent::Recent;
 use crate::application::settings::{Language, Settings};
 use crate::domain::columns::{column_letters, column_titles};
 use crate::domain::dialect::{Dialect, Encoding};
@@ -60,6 +63,25 @@ pub fn settings(settings: Settings, system: Language) -> Value {
         "chosen": settings.language.is_some(),
         "theme": settings.theme,
     })
+}
+
+/// The recent files as the start screen lists them: each one's path, name,
+/// folder, size in bytes (as `size` tells, `null` when it cannot) and when
+/// it was opened, in seconds since the Unix epoch.
+#[must_use]
+pub fn recent(list: &[Recent], size: impl Fn(&Path) -> Option<u64>) -> Value {
+    list.iter()
+        .map(|recent| {
+            let path = &recent.path;
+            json!({
+                "path": path,
+                "name": path.file_name().map(|name| name.to_string_lossy()),
+                "folder": path.parent().map(Path::display).map(|folder| folder.to_string()),
+                "size": size(path),
+                "opened": recent.opened,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -160,5 +182,30 @@ mod tests {
             settings(chosen, Language::PtBr),
             json!({ "language": "en-US", "chosen": true, "theme": "sereno-dark" })
         );
+    }
+
+    #[test]
+    fn recent_files_as_the_start_screen_lists_them() {
+        let list = [
+            Recent {
+                path: "/data/sales.csv".into(),
+                opened: 20,
+            },
+            Recent {
+                path: "/data/locked.csv".into(),
+                opened: 10,
+            },
+        ];
+        let size = |path: &Path| (path == Path::new("/data/sales.csv")).then_some(1234);
+        assert_eq!(
+            recent(&list, size),
+            json!([
+                { "path": "/data/sales.csv", "name": "sales.csv", "folder": "/data",
+                  "size": 1234, "opened": 20 },
+                { "path": "/data/locked.csv", "name": "locked.csv", "folder": "/data",
+                  "size": null, "opened": 10 },
+            ])
+        );
+        assert_eq!(recent(&[], size), json!([]));
     }
 }

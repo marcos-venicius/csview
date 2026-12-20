@@ -73,3 +73,56 @@ export function editbarRows(value) {
 export function numbersWidth(longest) {
   return Math.max(48, longest.length * 8 + 20);
 }
+
+/** File size units, a thousand times apart, as the desktop's file manager counts. */
+const SIZE_UNITS = ["b", "kb", "mb", "gb", "tb"];
+
+/**
+ * A file's size for people: "1,2 GB" in pt-BR, "1.2 GB" in en-US.
+ * @param {(key: string, values?: object) => string} t
+ * @param {string} language the interface language's tag
+ * @param {number} bytes
+ */
+export function fileSize(t, language, bytes) {
+  let size = bytes;
+  let unit = 0;
+  // Rounded to one decimal before the unit is chosen, so that 999,950 bytes
+  // reads "1 MB" rather than "1,000 kB".
+  while (unit < SIZE_UNITS.length - 1 && Math.round(size * 10) / 10 >= 1000) {
+    size /= 1000;
+    unit += 1;
+  }
+  // Bytes are whole, so only the larger units ever show the decimal.
+  const digits = new Intl.NumberFormat(language, { maximumFractionDigits: 1 });
+  return t(`size.${SIZE_UNITS[unit]}`, { size: digits.format(size) });
+}
+
+/**
+ * When a file was opened, in the interface language.
+ * @param {string} language the interface language's tag
+ * @param {number} seconds since the Unix epoch
+ * @param {string} [timeZone] the system's when left out
+ */
+export function openedAt(language, seconds, timeZone) {
+  const format = new Intl.DateTimeFormat(language, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone,
+  });
+  return format.format(new Date(seconds * 1000));
+}
+
+/**
+ * The line under a recent file's name: its size, when known, and when it
+ * was opened.
+ * @param {(key: string, values?: object) => string} t
+ * @param {string} language
+ * @param {{size: number | null, opened: number}} file
+ * @param {string} [timeZone]
+ */
+export function recentDetails(t, language, file, timeZone) {
+  const opened = openedAt(language, file.opened, timeZone);
+  return file.size === null
+    ? opened
+    : t("recent.details", { size: fileSize(t, language, file.size), opened });
+}

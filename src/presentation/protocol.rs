@@ -25,6 +25,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/dom/grid.js", JS, include_bytes!("page/dom/grid.js")),
     ("/dom/help.js", JS, include_bytes!("page/dom/help.js")),
     ("/dom/modal.js", JS, include_bytes!("page/dom/modal.js")),
+    ("/dom/recent.js", JS, include_bytes!("page/dom/recent.js")),
     (
         "/dom/settings.js",
         JS,

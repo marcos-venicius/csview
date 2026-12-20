@@ -80,6 +80,14 @@
         <button class="primary" type="button" data-action="open" data-label="action.open"></button>
         <p class="faint" data-i18n="start.drop"></p>
       </div>
+      <section id="recent" hidden>
+        <header>
+          <!-- biome-ignore lint/a11y/useHeadingContent: app.js fills it from the translation files -->
+          <h2 data-i18n="recent.title"></h2>
+          <button id="recent-clear" class="link" type="button" data-i18n="recent.clear"></button>
+        </header>
+        <ul id="recent-list"></ul>
+      </section>
     </main>
 
     <footer id="status">

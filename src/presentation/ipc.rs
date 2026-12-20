@@ -1,5 +1,7 @@
 //! The messages the page sends to Rust, as JSON objects with a `type`.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::application::settings::{Language, Theme};
@@ -22,7 +24,7 @@ pub struct View {
 
 /// A message from the page. A tab is named by its place in the strip when
 /// the user pointed at it, and by its id when the page reports on it.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Message {
     /// The page has loaded and can be shown.
@@ -66,6 +68,18 @@ pub enum Message {
         /// Where it landed.
         to: usize,
     },
+    /// Open a file the start screen offered again.
+    Open {
+        /// The file.
+        path: PathBuf,
+    },
+    /// Take one file off the recent files.
+    ForgetRecent {
+        /// The file.
+        path: PathBuf,
+    },
+    /// Forget the files opened recently.
+    ClearRecent,
     /// The user chose a language or a theme in the settings.
     Settings {
         /// The language chosen, if that is what changed.
@@ -120,6 +134,27 @@ mod tests {
             decode(r#"{"type":"move-tab","from":0,"to":3}"#),
             Some(Message::MoveTab { from: 0, to: 3 })
         );
+    }
+
+    #[test]
+    fn decodes_recent_files() {
+        assert_eq!(
+            decode(r#"{"type":"open","path":"/data/a.csv"}"#),
+            Some(Message::Open {
+                path: PathBuf::from("/data/a.csv")
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"clear-recent"}"#),
+            Some(Message::ClearRecent)
+        );
+        assert_eq!(
+            decode(r#"{"type":"forget-recent","path":"/data/a.csv"}"#),
+            Some(Message::ForgetRecent {
+                path: PathBuf::from("/data/a.csv")
+            })
+        );
+        assert_eq!(decode(r#"{"type":"open"}"#), None);
     }
 
     #[test]

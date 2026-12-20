@@ -8,6 +8,7 @@ import { matches, tooltip } from "../lib/keys.js";
 import { cycle } from "../lib/tabs.js";
 import { Grid } from "./grid.js";
 import { HelpScreen } from "./help.js";
+import { RecentList } from "./recent.js";
 import { SettingsScreen } from "./settings.js";
 import { TabStrip } from "./tabs.js";
 
@@ -27,6 +28,7 @@ const grid = new Grid(t, numberFormat(document.documentElement.lang), send);
 const strip = new TabStrip(t, send, () => grid.flush());
 const settings = new SettingsScreen(send);
 const help = new HelpScreen();
+const recent = new RecentList(t, send);
 help.draw(t, shortcutList);
 
 /** The id of the tab on screen: replies for any other are stale. */
@@ -144,6 +146,10 @@ window.csview = {
   failed(message) {
     document.getElementById("status-notice").textContent = message;
   },
+  /** The recent files, for the start screen (presentation/view.rs). */
+  recent(list) {
+    recent.draw(list);
+  },
   /** What the settings are (presentation/view.rs, `settings`). */
   settings(state) {
     settings.draw(state);
@@ -164,6 +170,7 @@ window.csview = {
     translate();
     strip.render();
     help.draw(t, shortcutList);
+    recent.draw();
     if (document.getElementById("grid").hidden) {
       showStart();
     } else {

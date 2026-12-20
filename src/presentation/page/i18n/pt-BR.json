@@ -83,5 +83,14 @@
   "settings.footer": "As mudanças valem na hora, em todas as abas.",
   "settings.close": "Fechar",
   "help.title": "Atalhos de teclado",
-  "help.close": "Fechar"
+  "help.close": "Fechar",
+  "recent.title": "Recentes",
+  "recent.clear": "Limpar lista",
+  "recent.details": "{size} · {opened}",
+  "size.b": "{size} B",
+  "size.kb": "{size} kB",
+  "size.mb": "{size} MB",
+  "size.gb": "{size} GB",
+  "size.tb": "{size} TB",
+  "recent.forget": "Remover da lista"
 }

@@ -5,10 +5,13 @@ import {
   cellText,
   columnWidth,
   editbarRows,
+  fileSize,
   MAX_WIDTH,
   MIN_WIDTH,
   numberFormat,
   numbersWidth,
+  openedAt,
+  recentDetails,
   statusTexts,
 } from "./format.js";
 import { translator } from "./i18n.js";
@@ -114,4 +117,57 @@ test("the row number column fits its numbers", () => {
   assert.equal(numbersWidth("1"), 48);
   assert.equal(numbersWidth("1.000"), 60);
   assert.equal(numbersWidth("20.000.000"), 100);
+});
+
+const sizes = {
+  "size.b": "{size} B",
+  "size.kb": "{size} kB",
+  "size.mb": "{size} MB",
+  "size.gb": "{size} GB",
+  "size.tb": "{size} TB",
+  "recent.details": "{size} · {opened}",
+};
+const st = (key, values = {}) =>
+  sizes[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
+
+test("file sizes", () => {
+  assert.equal(fileSize(st, "en-US", 0), "0 B");
+  assert.equal(fileSize(st, "en-US", 999), "999 B");
+  assert.equal(fileSize(st, "en-US", 1000), "1 kB");
+  assert.equal(fileSize(st, "en-US", 1250), "1.3 kB");
+  assert.equal(fileSize(st, "pt-BR", 1_234_567_890), "1,2 GB");
+  assert.equal(fileSize(st, "en-US", 5_000_000), "5 MB");
+  assert.equal(fileSize(st, "en-US", 7_100_000_000_000), "7.1 TB");
+  // Past the largest unit, the number grows instead.
+  assert.equal(fileSize(st, "en-US", 2_500_000_000_000_000), "2,500 TB");
+});
+
+test("a size that rounds up to the next unit takes it", () => {
+  assert.equal(fileSize(st, "en-US", 999_950), "1 MB");
+  assert.equal(fileSize(st, "en-US", 999_949), "999.9 kB");
+  assert.equal(fileSize(st, "en-US", 999_999), "1 MB");
+});
+
+test("when a file was opened", () => {
+  // 2026-12-20 14:30 UTC.
+  const at = Date.UTC(2026, 11, 20, 14, 30) / 1000;
+  // ICU puts a plain or a narrow space before PM, depending on its version.
+  assert.match(openedAt("en-US", at, "UTC"), /^Dec 20, 2026, 2:30\sPM$/u);
+  assert.equal(openedAt("pt-BR", at, "UTC"), "20 de dez. de 2026, 14:30");
+});
+
+test("a recent file's details", () => {
+  const at = Date.UTC(2026, 11, 20, 14, 30) / 1000;
+  assert.equal(
+    recentDetails(st, "pt-BR", { size: 1_500_000, opened: at }, "UTC"),
+    "1,5 MB · 20 de dez. de 2026, 14:30",
+  );
+  assert.equal(
+    recentDetails(st, "pt-BR", { size: null, opened: at }, "UTC"),
+    "20 de dez. de 2026, 14:30",
+  );
+  assert.equal(
+    recentDetails(st, "pt-BR", { size: 0, opened: at }, "UTC"),
+    "0 B · 20 de dez. de 2026, 14:30",
+  );
 });

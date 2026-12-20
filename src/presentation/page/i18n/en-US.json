@@ -83,5 +83,14 @@
   "settings.footer": "Changes apply right away, in every tab.",
   "settings.close": "Close",
   "help.title": "Keyboard shortcuts",
-  "help.close": "Close"
+  "help.close": "Close",
+  "recent.title": "Recent",
+  "recent.clear": "Clear list",
+  "recent.details": "{size} · {opened}",
+  "size.b": "{size} B",
+  "size.kb": "{size} kB",
+  "size.mb": "{size} MB",
+  "size.gb": "{size} GB",
+  "size.tb": "{size} TB",
+  "recent.forget": "Remove from the list"
 }

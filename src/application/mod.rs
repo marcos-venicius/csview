@@ -7,6 +7,7 @@
 
 pub mod document;
 pub mod ports;
+pub mod recent;
 pub mod settings;
 pub mod state;
 pub mod tabs;

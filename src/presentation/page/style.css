@@ -286,7 +286,9 @@ button {
   cursor: grabbing;
 }
 
-.tab-close {
+/* The × that closes a tab or takes a recent file off the list. */
+.tab-close,
+.recent-forget {
   display: flex;
   flex: none;
   align-items: center;
@@ -303,13 +305,22 @@ button {
   cursor: pointer;
 }
 
+/* A small ×, but as large to click as the toolbar's buttons. */
+.recent-forget {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+}
+
 .tab-close:disabled {
   color: var(--ws);
   cursor: default;
 }
 
 .tab-close:enabled:hover,
-.tab-close:enabled:focus-visible {
+.tab-close:enabled:focus-visible,
+.recent-forget:hover,
+.recent-forget:focus-visible {
   background: var(--edge);
   color: var(--fg);
 }
@@ -378,7 +389,9 @@ button {
 #start {
   display: flex;
   flex: 1;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
   min-height: 0;
   padding: 56px 24px;
   overflow: auto;
@@ -831,4 +844,100 @@ body[data-dragging] #grid::after {
 
 .shortcuts kbd + kbd {
   margin-left: 6px;
+}
+
+/* Recent files, under the drop area on the start screen. */
+#recent {
+  width: 100%;
+  max-width: 620px;
+}
+
+#recent[hidden] {
+  display: none;
+}
+
+#recent header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+#recent h2 {
+  margin: 0;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.link {
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+#recent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each file: the button that opens it, then its ×. */
+#recent-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 6px;
+  border-radius: 6px;
+}
+
+#recent-list li:hover {
+  background: var(--panel);
+}
+
+.recent-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 16px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.recent-name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-folder {
+  grid-column: 1;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-details {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  align-self: center;
+  color: var(--dim);
+  font-size: 12px;
 }

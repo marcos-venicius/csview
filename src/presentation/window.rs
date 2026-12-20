@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
@@ -28,6 +28,7 @@ use super::sheet::{self, Sheet, Waiting};
 use super::view;
 use crate::application::document::{Document, OpenError};
 use crate::application::ports::Store;
+use crate::application::recent;
 use crate::application::settings::{Language, Settings, Theme};
 use crate::application::state::{Geometry, State};
 use crate::application::tabs::{Closed, Opening, Scope, Tabs};
@@ -196,6 +197,11 @@ impl App {
             Message::CloseTabs { index, scope } => self.close_tabs(index, scope),
             Message::MoveTab { from, to } => self.move_tab(from, to),
             Message::Settings { language, theme } => self.change_settings(language, theme),
+            Message::Open { path } => {
+                self.open_all(&[path]);
+            }
+            Message::ForgetRecent { path } => self.forget_recent(&path),
+            Message::ClearRecent => self.clear_recent(),
         }
     }
 
@@ -353,11 +359,14 @@ impl App {
         match self.tabs.opening(|sheet| sheet.holds(&path)) {
             Opening::Forward(index) => Ok(index),
             Opening::Here => {
-                self.tabs.active_mut().content = Some(self.load(path)?);
+                let sheet = self.load(path)?;
+                self.remember_recent(sheet.path());
+                self.tabs.active_mut().content = Some(sheet);
                 Ok(self.tabs.active_index())
             }
             Opening::NewTab => {
                 let sheet = self.load(path)?;
+                self.remember_recent(sheet.path());
                 self.tabs.add(Some(sheet));
                 Ok(self.tabs.active_index())
             }
@@ -379,6 +388,48 @@ impl App {
         let document = Document::open(Arc::new(file), &self.overrides)
             .map_err(|OpenError::Binary| self.strings.fill("status.binary", &[("file", &name)]))?;
         Ok(Sheet::new(path, document))
+    }
+
+    /// Puts `path` first in the recent files. A failure to write it only
+    /// costs the list.
+    fn remember_recent(&self, path: &Path) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let mut state = self.state.load();
+        state.recent = recent::remember(&state.recent, path, now);
+        self.state.save(&state).ok();
+    }
+
+    /// Sends the start screen the recent files, leaving out, for good, those
+    /// no longer there.
+    fn send_recent(&self) {
+        let mut state = self.state.load();
+        let kept = recent::existing(&state.recent, Path::is_file);
+        if kept != state.recent {
+            state.recent.clone_from(&kept);
+            self.state.save(&state).ok();
+        }
+        let list = view::recent(&kept, |path| {
+            std::fs::metadata(path).ok().map(|metadata| metadata.len())
+        });
+        self.script(&format!("window.csview.recent({list})"));
+    }
+
+    /// Takes one file off the recent files.
+    fn forget_recent(&self, path: &Path) {
+        let mut state = self.state.load();
+        state.recent = recent::forget(&state.recent, path);
+        self.state.save(&state).ok();
+        self.send_recent();
+    }
+
+    /// Forgets the recent files.
+    fn clear_recent(&self) {
+        let mut state = self.state.load();
+        state.recent.clear();
+        self.state.save(&state).ok();
+        self.send_recent();
     }
 
     /// A new, empty tab, shown.
@@ -434,6 +485,8 @@ impl App {
         self.script(&format!("window.csview.show({shown})"));
         if let Some(sheet) = &mut self.tabs.active_mut().content {
             sheet.forget_sent();
+        } else {
+            self.send_recent();
         }
         self.tick();
     }

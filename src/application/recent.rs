@@ -1,0 +1,115 @@
+//! The files opened most recently, which the start screen offers again
+//! (FR-03, FR-62).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// How many files the list keeps.
+pub const MAX_RECENT: usize = 10;
+
+/// A file opened, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recent {
+    /// The file, as it was opened.
+    pub path: PathBuf,
+    /// When it was last opened, in seconds since the Unix epoch.
+    pub opened: u64,
+}
+
+/// `list` with `path` just opened at `now`: first, once, and no more than
+/// [`MAX_RECENT`] files in all.
+#[must_use]
+pub fn remember(list: &[Recent], path: &Path, now: u64) -> Vec<Recent> {
+    std::iter::once(Recent {
+        path: path.to_owned(),
+        opened: now,
+    })
+    .chain(list.iter().filter(|recent| recent.path != path).cloned())
+    .take(MAX_RECENT)
+    .collect()
+}
+
+/// `list` without `path`: the user took it off the list. The file itself is
+/// left alone.
+#[must_use]
+pub fn forget(list: &[Recent], path: &Path) -> Vec<Recent> {
+    existing(list, |listed| listed != path)
+}
+
+/// `list` without the files that are no longer there, as `exists` tells.
+#[must_use]
+pub fn existing(list: &[Recent], exists: impl Fn(&Path) -> bool) -> Vec<Recent> {
+    list.iter()
+        .filter(|recent| exists(&recent.path))
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recent(name: &str, opened: u64) -> Recent {
+        Recent {
+            path: PathBuf::from(name),
+            opened,
+        }
+    }
+
+    fn names(list: &[Recent]) -> Vec<String> {
+        list.iter()
+            .map(|recent| recent.path.display().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn the_file_just_opened_comes_first() {
+        let list = remember(&[], Path::new("a.csv"), 10);
+        assert_eq!(list, [recent("a.csv", 10)]);
+        let list = remember(&list, Path::new("b.csv"), 20);
+        assert_eq!(list, [recent("b.csv", 20), recent("a.csv", 10)]);
+    }
+
+    #[test]
+    fn a_file_opened_again_moves_up_and_is_not_repeated() {
+        let list = [recent("b.csv", 20), recent("a.csv", 10), recent("c.csv", 5)];
+        assert_eq!(
+            remember(&list, Path::new("a.csv"), 30),
+            [recent("a.csv", 30), recent("b.csv", 20), recent("c.csv", 5)]
+        );
+    }
+
+    #[test]
+    fn the_list_keeps_the_last_ten() {
+        let mut list = Vec::new();
+        for at in 0..=MAX_RECENT as u64 {
+            list = remember(&list, Path::new(&format!("{at}.csv")), at);
+        }
+        assert_eq!(list.len(), MAX_RECENT);
+        assert_eq!(list[0], recent("10.csv", 10));
+        assert_eq!(list[MAX_RECENT - 1], recent("1.csv", 1), "the oldest went");
+    }
+
+    #[test]
+    fn one_file_can_be_taken_off_the_list() {
+        let list = [recent("a.csv", 3), recent("b.csv", 2), recent("c.csv", 1)];
+        assert_eq!(
+            names(&forget(&list, Path::new("b.csv"))),
+            ["a.csv", "c.csv"]
+        );
+        assert_eq!(forget(&list, Path::new("z.csv")), list);
+    }
+
+    #[test]
+    fn files_no_longer_there_are_left_out() {
+        let list = [
+            recent("a.csv", 3),
+            recent("gone.csv", 2),
+            recent("b.csv", 1),
+        ];
+        let kept = existing(&list, |path| path != Path::new("gone.csv"));
+        assert_eq!(names(&kept), ["a.csv", "b.csv"]);
+        assert_eq!(existing(&list, |_| false), []);
+    }
+}
