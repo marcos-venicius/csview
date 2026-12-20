@@ -105,31 +105,35 @@ Every language uses its standard formatter, with a strict configuration committe
 repository and pinned tool versions, so the output never changes between machines or
 commits:
 
-| Language            | Formatter / linter    | Config                                    | Pinned by                                             |
-| ------------------- | --------------------- | ----------------------------------------- | ----------------------------------------------------- |
-| Rust                | `rustfmt`, `clippy`   | `rustfmt.toml`, `[lints]` in `Cargo.toml` | `rust-toolchain.toml`                                 |
-| JS, CSS, HTML, JSON | Biome (format + lint) | `biome.json`                              | exact version in `package.json` + `package-lock.json` |
+| Language                           | Formatter / linter    | Config                                    | Pinned by                                             |
+| ---------------------------------- | --------------------- | ----------------------------------------- | ----------------------------------------------------- |
+| Rust                               | `rustfmt`, `clippy`   | `rustfmt.toml`, `[lints]` in `Cargo.toml` | `rust-toolchain.toml`                                 |
+| JS, CSS, HTML, JSON, Markdown, SVG | Biome (format + lint) | `biome.json`                              | exact version in `package.json` + `package-lock.json` |
+| Shell (`.githooks/*`, `*.sh`)      | `shfmt`, `shellcheck` | `.editorconfig`, `.shellcheckrc`          | the Ubuntu 26.04 packages                             |
 
-- `clippy` runs with warnings as errors (`-D warnings`).
-- Biome runs with its recommended rules as errors and the formatter enforced.
+- `clippy` runs with `clippy::all` and `clippy::pedantic` denied, and warnings as errors.
+- Biome runs with its recommended preset, and warnings count as errors
+  (`biome ci --error-on-warnings`).
+- `shellcheck` runs with every optional check enabled.
 - Code that is not formatted, or that has lint findings, is not finished.
 - Never reformat code you did not otherwise change in a feature commit; if a whole-file
   reformat is needed, it is its own `style` commit.
 
 ## Definition of done
 
-Run all of these before calling anything finished, and report the results honestly
-(including failures):
+Run `scripts/check.sh` before calling anything finished, and report the results honestly
+(including failures). It stops at the first failure and runs, in order:
 
-```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-git diff HEAD > target/changes.diff && cargo mutants --in-diff target/changes.diff
-npx biome ci .
-node --test
-npx stryker run        # scoped to the changed JS files
-```
+1. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
+2. `biome ci --error-on-warnings .` and `node --test` over every `*.test.js`
+3. `shfmt --diff` and `shellcheck` over the hooks and every `*.sh`
+4. the commit-msg hook's test suite
+5. mutation runs, scoped to what changed against HEAD (untracked files included), each
+   only when files of its kind changed: `.githooks/tests/mutate.sh`,
+   `cargo mutants --in-diff`, and Stryker with `--mutate` on the changed JS files
+
+`scripts/check.sh --no-mutants` skips step 5, for a quick pass while working; it does not
+count as done.
 
 GUI changes are also checked in the real session, on Wayland (COSMIC), not under
 `GDK_BACKEND=x11`.

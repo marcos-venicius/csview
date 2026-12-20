@@ -105,11 +105,11 @@ They work as in `mark`:
   extra ones go into additional untitled columns. A discreet notice in the status bar says
   how many rows are ragged. Nothing is fixed automatically.
 - **FR-18** **Values are never reformatted for display:** what is in the file is what
-  appears. Inferred types (number, date) are used only to:
+  appears. Inferred types (number, date), recognised in both Brazilian and American
+  formats (`1.234,56` and `1,234.56`), are used only to:
   - right-align numbers;
   - enable numeric and date operators in filters;
   - sort numerically or chronologically.
-    Inference accepts both Brazilian and American formats (`1.234,56` and `1,234.56`).
 - **FR-19** **Saving preserves the original dialect**: delimiter, encoding, BOM, line
   endings and quotes only where needed. "Save as" allows changing the delimiter and the
   encoding.

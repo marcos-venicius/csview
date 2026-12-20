@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>csview</title>
   <rect width="256" height="256" rx="56" ry="56" fill="#1f6feb"/>
   <path fill="#ffffff" d="M 164 104 C 164 154 138 186 98 198 L 91 184 C 112 174 124 160 126 144 A 40 40 0 1 1 164 104 Z"/>
 </svg>
