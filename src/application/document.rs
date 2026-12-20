@@ -1,0 +1,521 @@
+//! An open CSV file: its dialect, its header and its rows, readable while the
+//! row index is still being built in the background.
+
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
+use std::thread::{self, JoinHandle};
+
+use super::ports::ByteSource;
+use crate::domain::detect::{Overrides, detect};
+use crate::domain::dialect::Dialect;
+use crate::domain::index::{RowIndex, STRIDE};
+use crate::domain::records::{RecordReader, RecordSpan};
+
+/// How far the background scan has got, in terms of data rows (the header
+/// is not a row).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    /// Data bytes scanned so far (the byte order mark is not data).
+    pub bytes_scanned: usize,
+    /// Data bytes in the file.
+    pub bytes_total: usize,
+    /// Rows indexed so far.
+    pub rows: usize,
+    /// Whether the whole file has been scanned.
+    pub complete: bool,
+    /// The largest number of fields in any record so far.
+    pub columns: usize,
+    /// Rows with a different number of fields than the first record.
+    pub ragged_rows: usize,
+}
+
+impl Progress {
+    /// The number of rows the file is expected to have: exact once the scan
+    /// is complete, extrapolated from the bytes scanned until then.
+    #[must_use]
+    pub fn estimated_rows(&self) -> usize {
+        if self.complete || self.bytes_scanned == 0 {
+            return self.rows;
+        }
+        self.rows.saturating_mul(self.bytes_total) / self.bytes_scanned
+    }
+}
+
+/// An open CSV file.
+pub struct Document {
+    source: Arc<dyn ByteSource>,
+    dialect: Dialect,
+    header: Option<Vec<String>>,
+    shared: Arc<Shared>,
+    worker: Option<JoinHandle<()>>,
+}
+
+/// What the document shares with its indexing thread.
+#[derive(Debug)]
+struct Shared {
+    index: RwLock<RowIndex>,
+    cancel: AtomicBool,
+}
+
+impl Document {
+    /// Opens the CSV in `source`: detects its dialect (keeping what
+    /// `overrides` sets), reads its header, and starts indexing its rows in
+    /// the background. Rows near the start can be read at once.
+    #[must_use]
+    pub fn open(source: Arc<dyn ByteSource>, overrides: &Overrides) -> Self {
+        let bytes = source.bytes();
+        let dialect = detect(bytes, overrides);
+        let data_start = dialect.encoding.preamble_len();
+        let header = dialect.has_header.then(|| {
+            let mut reader = RecordReader::new(bytes, data_start, dialect.delimiter);
+            reader.read();
+            reader.decode(dialect.encoding)
+        });
+        let shared = Arc::new(Shared {
+            index: RwLock::new(RowIndex::new(data_start)),
+            cancel: AtomicBool::new(false),
+        });
+        let worker = {
+            let source = Arc::clone(&source);
+            let shared = Arc::clone(&shared);
+            thread::spawn(move || {
+                build_index(source.bytes(), data_start, dialect.delimiter, &shared);
+            })
+        };
+        Self {
+            source,
+            dialect,
+            header,
+            shared,
+            worker: Some(worker),
+        }
+    }
+
+    /// The dialect the file is read with.
+    #[must_use]
+    pub fn dialect(&self) -> Dialect {
+        self.dialect
+    }
+
+    /// The column names from the header, when the file has one.
+    #[must_use]
+    pub fn header(&self) -> Option<&[String]> {
+        self.header.as_deref()
+    }
+
+    /// How far indexing has got.
+    #[must_use]
+    pub fn progress(&self) -> Progress {
+        let index = self
+            .shared
+            .index
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let data_start = self.dialect.encoding.preamble_len();
+        let header_rows = usize::from(self.dialect.has_header);
+        Progress {
+            bytes_scanned: index.scanned_to() - data_start,
+            bytes_total: self.source.bytes().len() - data_start,
+            rows: index.records().saturating_sub(header_rows),
+            complete: index.is_complete(),
+            columns: index.max_fields(),
+            ragged_rows: index.ragged_records(),
+        }
+    }
+
+    /// Up to `count` data rows from row `first` (0 is the first row after the
+    /// header), decoded. Fewer when the file ends sooner. `None` while
+    /// indexing has not got near `first` yet: ask again later.
+    #[must_use]
+    pub fn rows(&self, first: usize, count: usize) -> Option<Vec<Vec<String>>> {
+        let index = self
+            .shared
+            .index
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        read_rows(self.source.bytes(), self.dialect, &index, first, count)
+    }
+}
+
+impl Drop for Document {
+    fn drop(&mut self) {
+        self.shared.cancel.store(true, Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            // A panic in the worker has nothing left to report to.
+            worker.join().ok();
+        }
+    }
+}
+
+impl fmt::Debug for Document {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Document")
+            .field("dialect", &self.dialect)
+            .field("header", &self.header)
+            .field("progress", &self.progress())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Reads up to `count` data rows from row `first`, through `index`.
+fn read_rows(
+    bytes: &[u8],
+    dialect: Dialect,
+    index: &RowIndex,
+    first: usize,
+    count: usize,
+) -> Option<Vec<Vec<String>>> {
+    let record = first + usize::from(dialect.has_header);
+    let location = index.locate(record)?;
+    let mut reader = RecordReader::new(bytes, location.offset, dialect.delimiter);
+    for _ in 0..location.skip {
+        if reader.skip().is_none() {
+            // The bytes are all there: running out of records is the end of
+            // the file, not a pending scan.
+            return Some(Vec::new());
+        }
+    }
+    let mut rows = Vec::with_capacity(count.min(STRIDE));
+    while rows.len() < count && reader.read().is_some() {
+        rows.push(reader.decode(dialect.encoding));
+    }
+    Some(rows)
+}
+
+/// Scans `bytes` from `data_start` and adds every record to the shared
+/// index, a [`STRIDE`] at a time, until the end or until cancelled.
+fn build_index(bytes: &[u8], data_start: usize, delimiter: u8, shared: &Shared) {
+    let mut reader = RecordReader::new(bytes, data_start, delimiter);
+    let mut batch: Vec<RecordSpan> = Vec::with_capacity(STRIDE);
+    loop {
+        if shared.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        batch.clear();
+        batch.extend(std::iter::from_fn(|| reader.skip()).take(STRIDE));
+        let finished = batch.len() < STRIDE;
+        let mut index = shared.index.write().unwrap_or_else(PoisonError::into_inner);
+        index.extend(&batch);
+        if finished {
+            index.finish(bytes.len());
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::domain::dialect::Encoding;
+
+    fn open(bytes: &[u8]) -> Document {
+        Document::open(Arc::new(bytes.to_vec()), &Overrides::default())
+    }
+
+    fn wait(document: &Document) -> Progress {
+        // Well under cargo-mutants' test timeout, so a mutant that stops the
+        // index from completing fails instead of timing out.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let progress = document.progress();
+            if progress.complete {
+                return progress;
+            }
+            assert!(Instant::now() < deadline, "indexing did not finish");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn row(cells: &[&str]) -> Vec<String> {
+        cells.iter().map(|&cell| cell.to_owned()).collect()
+    }
+
+    /// `count` rows "i,name i", after a header.
+    fn numbered(count: usize) -> String {
+        let mut text = String::from("id,name\n");
+        for i in 0..count {
+            writeln!(text, "{i},name {i}").ok();
+        }
+        text
+    }
+
+    #[test]
+    fn reads_the_header_and_rows() {
+        let document = open(b"id,name\n1,Ana\n2,Bia\n");
+        assert_eq!(document.header(), Some(&row(&["id", "name"])[..]));
+        assert_eq!(
+            document.rows(0, 10),
+            Some(vec![row(&["1", "Ana"]), row(&["2", "Bia"])])
+        );
+        assert_eq!(document.rows(1, 1), Some(vec![row(&["2", "Bia"])]));
+    }
+
+    #[test]
+    fn without_a_header_rows_start_at_the_first_record() {
+        let document = open(b"1,2\n3,4\n");
+        assert_eq!(document.header(), None);
+        assert_eq!(document.rows(0, 1), Some(vec![row(&["1", "2"])]));
+        assert_eq!(wait(&document).rows, 2);
+    }
+
+    #[test]
+    fn reads_past_the_end_as_fewer_rows() {
+        let document = open(b"id\n1\n2\n");
+        wait(&document);
+        assert_eq!(document.rows(1, 5), Some(vec![row(&["2"])]));
+        assert_eq!(document.rows(2, 5), Some(vec![]));
+        assert_eq!(document.rows(0, 0), Some(vec![]));
+    }
+
+    #[test]
+    fn reads_rows_far_into_the_file() {
+        let document = open(numbered(STRIDE * 3 + 10).as_bytes());
+        let progress = wait(&document);
+        assert_eq!(progress.rows, STRIDE * 3 + 10);
+        let first = STRIDE * 2 + 5;
+        let rows = document.rows(first, 3).unwrap_or_default();
+        let expected: Vec<Vec<String>> = (first..first + 3)
+            .map(|i| vec![i.to_string(), format!("name {i}")])
+            .collect();
+        assert_eq!(rows, expected);
+        let last = document.rows(STRIDE * 3 + 9, 5).unwrap_or_default();
+        assert_eq!(
+            last,
+            vec![row(&[
+                &(STRIDE * 3 + 9).to_string(),
+                &format!("name {}", STRIDE * 3 + 9)
+            ])]
+        );
+    }
+
+    #[test]
+    fn reads_rows_that_cross_a_checkpoint() {
+        let document = open(numbered(STRIDE * 2).as_bytes());
+        wait(&document);
+        let rows = document.rows(STRIDE - 2, 4).unwrap_or_default();
+        let ids: Vec<&str> = rows.iter().map(|row| row[0].as_str()).collect();
+        let expected: Vec<String> = (STRIDE - 2..STRIDE + 2).map(|i| i.to_string()).collect();
+        assert_eq!(ids, expected);
+    }
+
+    #[test]
+    fn keeps_the_detected_dialect() {
+        let document = open(b"\xEF\xBB\xBFnome;cidade\nJo\xC3\xA3o;Bel\xC3\xA9m\n");
+        assert_eq!(
+            document.dialect(),
+            Dialect {
+                delimiter: b';',
+                encoding: Encoding::Utf8 { bom: true },
+                has_header: true
+            }
+        );
+        assert_eq!(document.header(), Some(&row(&["nome", "cidade"])[..]));
+        assert_eq!(document.rows(0, 1), Some(vec![row(&["João", "Belém"])]));
+    }
+
+    #[test]
+    fn decodes_windows_1252() {
+        let document = open(b"nome;valor\nS\xE3o Paulo;\x80 5\n");
+        assert_eq!(document.rows(0, 1), Some(vec![row(&["São Paulo", "€ 5"])]));
+    }
+
+    #[test]
+    fn keeps_the_overrides() {
+        let overrides = Overrides {
+            has_header: Some(false),
+            ..Overrides::default()
+        };
+        let document = Document::open(Arc::new(b"id\n1\n".to_vec()), &overrides);
+        assert_eq!(document.header(), None);
+        assert_eq!(document.rows(0, 1), Some(vec![row(&["id"])]));
+    }
+
+    #[test]
+    fn reports_progress_once_complete() {
+        let document = open(b"\xEF\xBB\xBFa,b\n1,2\n3\n4,5,6\n");
+        assert_eq!(
+            wait(&document),
+            Progress {
+                bytes_scanned: 16,
+                bytes_total: 16,
+                rows: 3,
+                complete: true,
+                columns: 3,
+                ragged_rows: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_file_has_nothing() {
+        let document = open(b"");
+        let progress = wait(&document);
+        assert_eq!(progress.rows, 0);
+        assert_eq!(progress.bytes_total, 0);
+        assert_eq!(document.header(), None);
+        assert_eq!(document.rows(0, 10), Some(vec![]));
+    }
+
+    #[test]
+    fn a_file_with_only_a_header_has_no_rows() {
+        let document = open(b"id,name\n");
+        assert_eq!(wait(&document).rows, 0);
+        assert_eq!(document.rows(0, 10), Some(vec![]));
+    }
+
+    #[test]
+    fn debug_shows_the_dialect_and_progress() {
+        let document = open(b"a\n");
+        wait(&document);
+        let text = format!("{document:?}");
+        assert!(text.starts_with("Document { dialect: Dialect {"), "{text}");
+        assert!(text.contains("complete: true"), "{text}");
+    }
+
+    #[test]
+    fn dropping_the_document_stops_indexing() {
+        let bytes = "0123456789,abcdefghij\n".repeat(3_000_000);
+        let document = open(bytes.as_bytes());
+        let shared = Arc::clone(&document.shared);
+        drop(document);
+        // The worker's own reference is gone only once it has stopped.
+        assert_eq!(Arc::strong_count(&shared), 1);
+        let index = shared.index.read().unwrap_or_else(PoisonError::into_inner);
+        assert!(!index.is_complete());
+        assert!(index.records() < 3_000_000);
+    }
+
+    // --- read_rows, against an index built by hand ---
+
+    fn dialect(has_header: bool) -> Dialect {
+        Dialect {
+            delimiter: b',',
+            encoding: Encoding::Utf8 { bom: false },
+            has_header,
+        }
+    }
+
+    fn index_of(bytes: &[u8], records: usize) -> RowIndex {
+        let mut reader = RecordReader::new(bytes, 0, b',');
+        let spans: Vec<RecordSpan> = std::iter::from_fn(|| reader.skip()).take(records).collect();
+        let mut index = RowIndex::new(0);
+        index.extend(&spans);
+        index
+    }
+
+    #[test]
+    fn rows_beyond_the_index_are_pending() {
+        let text = numbered(STRIDE * 2);
+        let index = index_of(text.as_bytes(), STRIDE - 1);
+        assert!(read_rows(text.as_bytes(), dialect(true), &index, STRIDE - 2, 1).is_some());
+        assert_eq!(
+            read_rows(text.as_bytes(), dialect(true), &index, STRIDE, 1),
+            None
+        );
+        let index = index_of(text.as_bytes(), STRIDE);
+        let rows = read_rows(text.as_bytes(), dialect(true), &index, STRIDE, 1);
+        assert_eq!(
+            rows,
+            Some(vec![vec![STRIDE.to_string(), format!("name {STRIDE}")]])
+        );
+    }
+
+    #[test]
+    fn the_header_shifts_rows_by_one() {
+        let bytes = b"a\nb\n";
+        let index = index_of(bytes, 2);
+        assert_eq!(
+            read_rows(bytes, dialect(true), &index, 0, 1),
+            Some(vec![row(&["b"])])
+        );
+        assert_eq!(
+            read_rows(bytes, dialect(false), &index, 0, 1),
+            Some(vec![row(&["a"])])
+        );
+    }
+
+    #[test]
+    fn skipping_past_the_end_reads_nothing() {
+        let bytes = b"a\nb\n";
+        let index = index_of(bytes, 2);
+        assert_eq!(read_rows(bytes, dialect(false), &index, 5, 1), Some(vec![]));
+    }
+
+    // --- build_index ---
+
+    fn shared() -> Shared {
+        Shared {
+            index: RwLock::new(RowIndex::new(0)),
+            cancel: AtomicBool::new(false),
+        }
+    }
+
+    #[test]
+    fn build_index_indexes_every_record() {
+        let text = numbered(STRIDE * 2 + 3);
+        let shared = shared();
+        build_index(text.as_bytes(), 0, b',', &shared);
+        let index = shared.index.read().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(*index, {
+            let mut expected = index_of(text.as_bytes(), usize::MAX);
+            expected.finish(text.len());
+            expected
+        });
+    }
+
+    #[test]
+    fn build_index_finishes_an_exact_number_of_strides() {
+        let text = numbered(STRIDE - 1);
+        let shared = shared();
+        build_index(text.as_bytes(), 0, b',', &shared);
+        let index = shared.index.read().unwrap_or_else(PoisonError::into_inner);
+        assert!(index.is_complete());
+        assert_eq!(index.records(), STRIDE);
+    }
+
+    #[test]
+    fn build_index_starts_after_the_preamble() {
+        let shared = Shared {
+            index: RwLock::new(RowIndex::new(3)),
+            cancel: AtomicBool::new(false),
+        };
+        build_index(b"\xEF\xBB\xBF1,2\n", 3, b',', &shared);
+        let index = shared.index.read().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(index.records(), 1);
+        assert_eq!(index.max_fields(), 2);
+    }
+
+    #[test]
+    fn build_index_stops_when_cancelled() {
+        let shared = shared();
+        shared.cancel.store(true, Ordering::Relaxed);
+        build_index(numbered(10).as_bytes(), 0, b',', &shared);
+        let index = shared.index.read().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(index.records(), 0);
+        assert!(!index.is_complete());
+    }
+
+    // --- Progress ---
+
+    fn progress(rows: usize, scanned: usize, total: usize, complete: bool) -> Progress {
+        Progress {
+            bytes_scanned: scanned,
+            bytes_total: total,
+            rows,
+            complete,
+            columns: 1,
+            ragged_rows: 0,
+        }
+    }
+
+    #[test]
+    fn estimates_rows_from_the_bytes_scanned() {
+        assert_eq!(progress(100, 250, 1000, false).estimated_rows(), 400);
+        assert_eq!(progress(0, 0, 1000, false).estimated_rows(), 0);
+        assert_eq!(progress(7, 10, 1000, true).estimated_rows(), 7);
+    }
+}

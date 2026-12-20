@@ -2,3 +2,9 @@
 //! the edit overlay, and filter and sort specifications.
 //!
 //! Nothing here performs I/O, spawns threads or knows about the UI.
+
+pub mod columns;
+pub mod detect;
+pub mod dialect;
+pub mod index;
+pub mod records;

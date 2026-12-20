@@ -4,3 +4,5 @@
 //! watcher.
 //!
 //! Only `main.rs` wires these in; no inner layer imports them.
+
+pub mod mapped_file;

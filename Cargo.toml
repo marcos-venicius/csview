@@ -9,6 +9,13 @@ publish = false
 # Every dependency carries the reason it is here, and the next one has to earn
 # its line too (see CLAUDE.md).
 [dependencies]
+# Splits bytes into records and fields (RFC 4180 quoting), with no allocation
+# and resumable state, so the same parser builds the row index and reads rows.
+csv-core = "0.1.13"
+# Decodes Windows-1252 / Latin-1 files; UTF-8 needs nothing beyond std.
+encoding_rs = "0.8.44"
+# Maps the file into memory, so only the pages actually read are loaded.
+memmap2 = "0.9.12"
 
 [lints.rust]
 unsafe_code = "deny"

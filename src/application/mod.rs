@@ -4,3 +4,6 @@
 //! They drive the [`domain`](crate::domain) through ports (traits) that the
 //! [`infrastructure`](crate::infrastructure) implements, and own background
 //! work: progress and cancellation.
+
+pub mod document;
+pub mod ports;
