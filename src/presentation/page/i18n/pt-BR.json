@@ -83,5 +83,8 @@
   "delimiter.pipe": "barra vertical",
   "encoding.utf-8": "UTF-8",
   "encoding.utf-8-bom": "UTF-8 com BOM",
-  "encoding.windows-1252": "Windows-1252"
+  "encoding.windows-1252": "Windows-1252",
+  "cli.error.unreadable": "não foi possível ler '{path}': {reason}",
+  "cli.error.binary": "'{path}' não é um arquivo CSV: ele contém dados binários",
+  "status.binary": "{file} não é um arquivo CSV: ele contém dados binários"
 }

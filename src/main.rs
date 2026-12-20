@@ -10,6 +10,8 @@ use std::process::ExitCode;
 use csview::application::ports::Store;
 use csview::application::settings::{Language, Settings};
 use csview::application::state::State;
+use csview::domain::detect::SAMPLE_LEN;
+use csview::infrastructure::sample::read_start;
 use csview::infrastructure::toml_store::TomlStore;
 use csview::infrastructure::xdg;
 use csview::presentation::cli::{self, Command};
@@ -39,6 +41,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+
+    if let Err(error) = cli::check_files(&invocation.files, |path| read_start(path, SAMPLE_LEN)) {
+        eprintln!("csview: {}", error.message(&strings));
+        return ExitCode::FAILURE;
+    }
 
     if !invocation.foreground {
         window::detach();

@@ -22,7 +22,7 @@ use super::i18n::Strings;
 use super::ipc::{self, Message};
 use super::protocol::{self, SCHEME};
 use super::view;
-use crate::application::document::{Document, Progress};
+use crate::application::document::{Document, OpenError, Progress};
 use crate::application::ports::Store;
 use crate::application::settings::{Language, Theme};
 use crate::application::state::{Geometry, State};
@@ -234,9 +234,21 @@ impl App {
             || path.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
-        match MappedFile::open(path) {
-            Ok(file) => {
-                self.document = Some(Document::open(Arc::new(file), &self.overrides));
+        let opened = MappedFile::open(path)
+            .map_err(|error| {
+                self.strings.fill(
+                    "status.open_failed",
+                    &[("file", &name), ("reason", &error.to_string())],
+                )
+            })
+            .and_then(|file| {
+                Document::open(Arc::new(file), &self.overrides).map_err(|OpenError::Binary| {
+                    self.strings.fill("status.binary", &[("file", &name)])
+                })
+            });
+        match opened {
+            Ok(document) => {
+                self.document = Some(document);
                 self.sent = None;
                 self.waiting.clear();
                 self.window
@@ -244,13 +256,8 @@ impl App {
                 self.call("opened", &name);
                 self.tick();
             }
-            Err(error) => {
-                let message = self.strings.fill(
-                    "status.open_failed",
-                    &[("file", &name), ("reason", &error.to_string())],
-                );
-                self.call("failed", &message);
-            }
+            // The file already open, if any, stays open.
+            Err(message) => self.call("failed", &message),
         }
     }
 

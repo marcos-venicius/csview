@@ -2,11 +2,12 @@
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::i18n::Strings;
 use super::shortcuts::SHORTCUTS;
-use crate::domain::detect::Overrides;
+use crate::domain::detect::{Overrides, looks_binary};
 use crate::domain::dialect::Encoding;
 
 /// What a run of `csview` was asked to do.
@@ -46,6 +47,10 @@ pub enum CliError {
     BadEncoding(String),
     /// A file argument that is not a regular file.
     NotAFile(PathBuf),
+    /// A file that cannot be read, and why.
+    Unreadable(PathBuf, String),
+    /// A file that holds binary data, not CSV (FR-20).
+    Binary(PathBuf),
 }
 
 impl CliError {
@@ -67,6 +72,13 @@ impl CliError {
                 "cli.error.not_a_file",
                 &[("path", &path.display().to_string())],
             ),
+            Self::Unreadable(path, reason) => strings.fill(
+                "cli.error.unreadable",
+                &[("path", &path.display().to_string()), ("reason", reason)],
+            ),
+            Self::Binary(path) => {
+                strings.fill("cli.error.binary", &[("path", &path.display().to_string())])
+            }
         }
     }
 }
@@ -141,6 +153,26 @@ pub fn parse(
         }
     }
     Ok(Command::Open(invocation))
+}
+
+/// Looks at the start of each file, as `read_start` gives it, so that one
+/// that cannot be opened is reported before the terminal is let go.
+///
+/// # Errors
+///
+/// For the first file that cannot be read or holds binary data.
+pub fn check_files(
+    files: &[PathBuf],
+    read_start: impl Fn(&Path) -> io::Result<Vec<u8>>,
+) -> Result<(), CliError> {
+    for file in files {
+        let start = read_start(file)
+            .map_err(|error| CliError::Unreadable(file.clone(), error.to_string()))?;
+        if looks_binary(&start) {
+            return Err(CliError::Binary(file.clone()));
+        }
+    }
+    Ok(())
 }
 
 /// One ASCII character other than a quote or a line break, or `\t` for a
@@ -351,6 +383,14 @@ mod tests {
                 CliError::NotAFile(PathBuf::from("/tmp/x")),
                 "'/tmp/x' is not a file",
             ),
+            (
+                CliError::Unreadable(PathBuf::from("/tmp/x"), "denied".to_owned()),
+                "could not read '/tmp/x': denied",
+            ),
+            (
+                CliError::Binary(PathBuf::from("/tmp/x.png")),
+                "'/tmp/x.png' is not a CSV file: it holds binary data",
+            ),
         ];
         for (error, message) in cases {
             assert_eq!(error.message(&english), message);
@@ -359,6 +399,29 @@ mod tests {
         assert_eq!(
             CliError::NotAFile(PathBuf::from("/tmp/x")).message(&portuguese),
             "'/tmp/x' não é um arquivo"
+        );
+    }
+
+    #[test]
+    fn files_are_checked_in_order() {
+        let read = |path: &Path| match path.to_str() {
+            Some("a.csv") => Ok(b"id\n1\n".to_vec()),
+            Some("b.png") => Ok(b"\x89PNG\0".to_vec()),
+            _ => Err(io::Error::other("denied")),
+        };
+        let files = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(check_files(&files(&[]), read), Ok(()));
+        assert_eq!(check_files(&files(&["a.csv", "a.csv"]), read), Ok(()));
+        assert_eq!(
+            check_files(&files(&["a.csv", "b.png", "c.csv"]), read),
+            Err(CliError::Binary(PathBuf::from("b.png")))
+        );
+        assert_eq!(
+            check_files(&files(&["c.csv", "b.png"]), read),
+            Err(CliError::Unreadable(
+                PathBuf::from("c.csv"),
+                "denied".to_owned()
+            ))
         );
     }
 

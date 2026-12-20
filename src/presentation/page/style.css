@@ -313,8 +313,14 @@ kbd {
 }
 
 #status .warning {
-  margin-left: auto;
   color: var(--warning);
+}
+
+/* The file's own facts sit at the right: the ragged rows notice, or the
+   delimiter when there is none. */
+#status-ragged,
+#status-ragged:empty + #status-delimiter {
+  margin-left: auto;
 }
 
 #status span:empty {

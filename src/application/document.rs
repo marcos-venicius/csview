@@ -7,7 +7,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 
 use super::ports::ByteSource;
-use crate::domain::detect::{Overrides, detect};
+use crate::domain::detect::{Overrides, SAMPLE_LEN, detect, looks_binary};
 use crate::domain::dialect::Dialect;
 use crate::domain::index::{RowIndex, STRIDE};
 use crate::domain::records::{RecordReader, RecordSpan};
@@ -58,13 +58,26 @@ struct Shared {
     cancel: AtomicBool,
 }
 
+/// Why a file cannot be opened as a CSV.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenError {
+    /// The file holds binary data (FR-20).
+    Binary,
+}
+
 impl Document {
     /// Opens the CSV in `source`: detects its dialect (keeping what
     /// `overrides` sets), reads its header, and starts indexing its rows in
     /// the background. Rows near the start can be read at once.
-    #[must_use]
-    pub fn open(source: Arc<dyn ByteSource>, overrides: &Overrides) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// When the start of the file holds binary data.
+    pub fn open(source: Arc<dyn ByteSource>, overrides: &Overrides) -> Result<Self, OpenError> {
         let bytes = source.bytes();
+        if looks_binary(&bytes[..bytes.len().min(SAMPLE_LEN)]) {
+            return Err(OpenError::Binary);
+        }
         let dialect = detect(bytes, overrides);
         let data_start = dialect.encoding.preamble_len();
         let header = dialect.has_header.then(|| {
@@ -83,13 +96,13 @@ impl Document {
                 build_index(source.bytes(), data_start, dialect.delimiter, &shared);
             })
         };
-        Self {
+        Ok(Self {
             source,
             dialect,
             header,
             shared,
             worker: Some(worker),
-        }
+        })
     }
 
     /// The dialect the file is read with.
@@ -213,7 +226,7 @@ mod tests {
     use crate::domain::dialect::Encoding;
 
     fn open(bytes: &[u8]) -> Document {
-        Document::open(Arc::new(bytes.to_vec()), &Overrides::default())
+        Document::open(Arc::new(bytes.to_vec()), &Overrides::default()).unwrap()
     }
 
     fn wait(document: &Document) -> Progress {
@@ -324,12 +337,25 @@ mod tests {
     }
 
     #[test]
+    fn refuses_binary_data() {
+        let opened = Document::open(Arc::new(b"\x89PNG\r\n\0\0".to_vec()), &Overrides::default());
+        assert_eq!(opened.err(), Some(OpenError::Binary));
+    }
+
+    #[test]
+    fn binary_data_past_the_sample_is_not_looked_for() {
+        let mut bytes = b"id\n".repeat(SAMPLE_LEN);
+        bytes.push(0);
+        assert!(Document::open(Arc::new(bytes), &Overrides::default()).is_ok());
+    }
+
+    #[test]
     fn keeps_the_overrides() {
         let overrides = Overrides {
             has_header: Some(false),
             ..Overrides::default()
         };
-        let document = Document::open(Arc::new(b"id\n1\n".to_vec()), &overrides);
+        let document = Document::open(Arc::new(b"id\n1\n".to_vec()), &overrides).unwrap();
         assert_eq!(document.header(), None);
         assert_eq!(document.rows(0, 1), Some(vec![row(&["id"])]));
     }

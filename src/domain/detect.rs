@@ -127,6 +127,25 @@ fn looks_like_data(cell: &str) -> bool {
     cell.chars().any(|c| c.is_ascii_digit()) && !cell.chars().any(char::is_alphabetic)
 }
 
+/// The share of control characters above which a sample is taken for
+/// binary data rather than text: one in a hundred bytes.
+const MAX_CONTROL_SHARE: usize = 100;
+
+/// Whether `sample`, the start of a file, holds binary data rather than text
+/// (FR-20): it has a NUL byte, which no CSV in a supported encoding has, or
+/// more than one byte in a hundred is a control character other than tab,
+/// line feed, form feed, carriage return and escape.
+#[must_use]
+pub fn looks_binary(sample: &[u8]) -> bool {
+    let controls = sample
+        .iter()
+        .filter(|&&byte| {
+            (byte < 0x20 && !matches!(byte, b'\t' | b'\n' | 0x0c | b'\r' | 0x1b)) || byte == 0x7f
+        })
+        .count();
+    sample.contains(&0) || controls * MAX_CONTROL_SHARE > sample.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,5 +424,43 @@ mod tests {
         bytes.extend_from_slice(format!("{};w\n", "q".repeat(SAMPLE_LEN)).as_bytes());
         let dialect = detect(&bytes, &Overrides::default());
         assert_eq!(dialect.delimiter, b';');
+    }
+
+    // --- binary data ---
+
+    #[test]
+    fn text_is_not_binary() {
+        assert!(!looks_binary(b""));
+        assert!(!looks_binary(b"id,name\r\n1,Ana\tB\n"));
+        assert!(!looks_binary("nome;cidade\nJoão;Belém\n".as_bytes()));
+        assert!(!looks_binary(b"caf\xe9,a\x0c\x1b[0m\n"));
+    }
+
+    #[test]
+    fn a_nul_byte_is_binary() {
+        assert!(looks_binary(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"));
+        assert!(looks_binary(
+            &[b'a'; 1000].iter().copied().chain([0]).collect::<Vec<u8>>()
+        ));
+        // UTF-16 is not a supported encoding, and every ASCII letter in it
+        // comes with a NUL.
+        assert!(looks_binary(b"\xff\xfei\0d\0"));
+    }
+
+    #[test]
+    fn more_than_one_control_byte_in_a_hundred_is_binary() {
+        let mut sample = vec![b'a'; 99];
+        sample.push(0x01);
+        assert!(!looks_binary(&sample), "exactly one in a hundred");
+        sample.pop();
+        sample.pop();
+        sample.push(0x01);
+        assert!(looks_binary(&sample), "one in ninety-nine");
+        for control in [0x01, 0x08, 0x0b, 0x0e, 0x1a, 0x1f, 0x7f] {
+            assert!(looks_binary(&[b'a', control]), "{control:#x}");
+        }
+        for allowed in [b'\t', b'\n', 0x0c, b'\r', 0x1b, b' ', 0x80, 0xff] {
+            assert!(!looks_binary(&[b'a', allowed]), "{allowed:#x}");
+        }
     }
 }

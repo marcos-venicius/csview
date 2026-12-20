@@ -71,6 +71,7 @@ window.csview = {
   /** A new file is open: forget the last one. Its description follows. */
   opened() {
     grid.reset();
+    document.getElementById("status-notice").textContent = "";
   },
   /** The open file's description, sent again as indexing goes on. */
   document(doc) {
@@ -80,9 +81,9 @@ window.csview = {
   rows(first, rows) {
     grid.setRows(first, rows);
   },
-  /** Something failed: say so in the status bar. */
+  /** Something failed: say so in the status bar, until the next file. */
   failed(message) {
-    document.getElementById("status-text").textContent = message;
+    document.getElementById("status-notice").textContent = message;
   },
 };
 

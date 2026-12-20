@@ -29,7 +29,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let start = Instant::now();
     let source = Arc::new(MappedFile::open(Path::new(&path))?);
-    let document = Document::open(source, &Overrides::default());
+    let document = Document::open(source, &Overrides::default())
+        .map_err(|_| "the file holds binary data, not CSV")?;
     let first = document
         .rows(0, SCREEN)
         .ok_or("the first rows were not readable")?;

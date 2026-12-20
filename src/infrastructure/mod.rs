@@ -7,6 +7,7 @@
 
 pub mod atomic_file;
 pub mod mapped_file;
+pub mod sample;
 #[cfg(test)]
 mod test_support;
 pub mod toml_store;
