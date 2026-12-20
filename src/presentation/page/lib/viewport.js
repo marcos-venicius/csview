@@ -1,0 +1,102 @@
+// The grid's geometry, without the DOM: which rows and columns are on
+// screen, and the custom vertical scrollbar. The grid scrolls by rows, not
+// pixels, because 50 million rows are taller than any element WebKit draws.
+// `top` is the number of rows above the viewport, with a fractional part
+// for a row cut in half; `visible` is the viewport's height in rows.
+
+/** Height of a row, in pixels. */
+export const ROW_HEIGHT = 27;
+
+/** The smallest the scrollbar's thumb gets, in pixels. */
+export const MIN_THUMB = 24;
+
+/** The largest `top` can be: the last row at the bottom of the viewport. */
+export function maxTop(total, visible) {
+  return Math.max(0, total - visible);
+}
+
+/** `top`, kept between the first row and the last screenful. */
+export function clampTop(top, total, visible) {
+  return Math.min(Math.max(0, top), maxTop(total, visible));
+}
+
+/**
+ * The rows on screen: the first one, how many, and how much of the first
+ * one is scrolled out of view (a fraction of a row).
+ */
+export function visibleRows(top, visible, total) {
+  const first = Math.floor(top);
+  const end = Math.min(Math.ceil(top + visible), total);
+  return { first, count: Math.max(0, end - first), offset: top - first };
+}
+
+/** The `top` that brings `row` fully on screen, moving as little as possible. */
+export function ensureVisible(top, row, visible) {
+  // The lowest `top` that still shows the row whole, at the bottom.
+  const lowest = row + 1 - Math.floor(visible);
+  return Math.min(row, Math.max(top, lowest));
+}
+
+/** The thumb's size and position on a track `track` pixels long. */
+export function thumb(top, total, visible, track) {
+  if (total <= visible) {
+    return { size: track, position: 0 };
+  }
+  const size = Math.min(track, Math.max(MIN_THUMB, (track * visible) / total));
+  const range = track - size;
+  return { size, position: (range * top) / maxTop(total, visible) };
+}
+
+/** The `top` for the thumb at `position` pixels down the track. */
+export function topFromThumb(position, total, visible, track) {
+  const { size } = thumb(0, total, visible, track);
+  const range = track - size;
+  if (range <= 0) {
+    return 0;
+  }
+  const fraction = Math.min(Math.max(position / range, 0), 1);
+  return fraction * maxTop(total, visible);
+}
+
+/** How many rows a wheel event moves, from its delta and its unit. */
+export function wheelRows(delta, mode, pageRows) {
+  switch (mode) {
+    case 1: // lines
+      return delta;
+    case 2: // pages
+      return delta * pageRows;
+    default: // pixels
+      return delta / ROW_HEIGHT;
+  }
+}
+
+/** Where each column starts, and the total width at the end. */
+export function columnOffsets(widths) {
+  const offsets = [0];
+  for (const width of widths) {
+    offsets.push(offsets.at(-1) + width);
+  }
+  return offsets;
+}
+
+/**
+ * The columns that show between `left` and `left + width` pixels: from
+ * `first` up to, not including, `end`.
+ */
+export function visibleColumns(offsets, left, width) {
+  const columns = offsets.length - 1;
+  const found = offsets.slice(1).findIndex((end) => end > left);
+  const first = found === -1 ? columns : found;
+  let end = first;
+  while (end < columns && offsets[end] < left + width) {
+    end += 1;
+  }
+  return { first, end };
+}
+
+/** The scroll position that brings `column` fully on screen. */
+export function ensureColumnVisible(offsets, column, left, width) {
+  // Its end on screen, then its start, which wins for a column wider than
+  // the screen.
+  return Math.min(offsets[column], Math.max(left, offsets[column + 1] - width));
+}

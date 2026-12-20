@@ -2,8 +2,10 @@
 // does. Kept thin on purpose (CLAUDE.md, "Architecture"): anything that can
 // be decided without the DOM lives in ../lib/, where it is tested.
 
+import { numberFormat } from "../lib/format.js";
 import { translator } from "../lib/i18n.js";
 import { matches, tooltip } from "../lib/keys.js";
+import { Grid } from "./grid.js";
 
 const strings = JSON.parse(document.getElementById("strings").textContent);
 const shortcuts = JSON.parse(document.getElementById("shortcuts").textContent);
@@ -13,6 +15,8 @@ const t = translator(strings);
 function send(message) {
   window.ipc.postMessage(JSON.stringify(message));
 }
+
+const grid = new Grid(t, numberFormat(document.documentElement.lang), send);
 
 /** What each action does, for the actions the page handles so far. */
 const actions = {
@@ -64,9 +68,17 @@ document.addEventListener("keydown", (event) => {
 
 /** What Rust calls (see presentation/window.rs). */
 window.csview = {
-  /** A file is open: show its name where the start screen tells of none. */
-  opened(name) {
-    document.getElementById("status-text").textContent = name;
+  /** A new file is open: forget the last one. Its description follows. */
+  opened() {
+    grid.reset();
+  },
+  /** The open file's description, sent again as indexing goes on. */
+  document(doc) {
+    grid.setDocument(doc);
+  },
+  /** Rows the grid asked for. */
+  rows(first, rows) {
+    grid.setRows(first, rows);
   },
   /** Something failed: say so in the status bar. */
   failed(message) {

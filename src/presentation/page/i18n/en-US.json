@@ -1,7 +1,6 @@
 {
   "app.name": "csview",
   "app.title_with_file": "{file} — csview",
-
   "cli.description": "A fast viewer and editor for very large CSV files.",
   "cli.usage": "Usage",
   "cli.usage_line": "csview [options] [file ...]",
@@ -20,7 +19,6 @@
   "cli.error.bad_encoding": "'{value}' is not a known encoding: use utf-8, windows-1252 or latin-1",
   "cli.error.not_a_file": "'{path}' is not a file",
   "cli.error.window": "could not open the window: {reason}",
-
   "action.move": "Move the active cell",
   "action.jump": "Go to the edge of the data",
   "action.extend": "Extend the selection",
@@ -56,13 +54,11 @@
   "action.zoom_reset": "Reset zoom",
   "action.settings": "Settings",
   "action.help": "Shortcut help",
-
   "dialog.open_title": "Open a CSV file",
   "dialog.open": "Open",
   "dialog.cancel": "Cancel",
   "dialog.filter_csv": "CSV and TSV files",
   "dialog.filter_all": "All files",
-
   "tabs.label": "Open files",
   "tabs.new_tab": "New tab",
   "toolbar.label": "Actions",
@@ -70,5 +66,22 @@
   "start.formats": "CSV and TSV, separated by comma, semicolon, tab or vertical bar.",
   "start.drop": "or drag a file into this window",
   "status.no_file": "No file open",
-  "status.open_failed": "Could not open {file}: {reason}"
+  "status.open_failed": "Could not open {file}: {reason}",
+  "grid.label": "Data",
+  "grid.corner": "Row number",
+  "editbar.label": "Content of the active cell",
+  "status.rows": "{rows} rows",
+  "status.rows_one": "1 row",
+  "status.indexing": "Indexing… {percent}% · ~{rows} rows",
+  "status.cell": "Row {row}, column {letter} ({title})",
+  "status.ragged": "{count} rows with more or fewer columns",
+  "status.ragged_one": "1 row with more or fewer columns",
+  "status.delimiter": "Delimiter: {name}",
+  "delimiter.comma": "comma",
+  "delimiter.semicolon": "semicolon",
+  "delimiter.tab": "tab",
+  "delimiter.pipe": "vertical bar",
+  "encoding.utf-8": "UTF-8",
+  "encoding.utf-8-bom": "UTF-8 with BOM",
+  "encoding.windows-1252": "Windows-1252"
 }

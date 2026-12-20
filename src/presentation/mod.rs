@@ -7,5 +7,6 @@ pub mod i18n;
 pub mod ipc;
 pub mod protocol;
 pub mod shortcuts;
+pub mod view;
 #[cfg(target_os = "linux")]
 pub mod window;

@@ -22,8 +22,25 @@ const TEMPLATE: &str = include_str!("page/index.html");
 const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/style.css", CSS, include_bytes!("page/style.css")),
     ("/dom/app.js", JS, include_bytes!("page/dom/app.js")),
+    ("/dom/grid.js", JS, include_bytes!("page/dom/grid.js")),
+    ("/lib/format.js", JS, include_bytes!("page/lib/format.js")),
     ("/lib/i18n.js", JS, include_bytes!("page/lib/i18n.js")),
     ("/lib/keys.js", JS, include_bytes!("page/lib/keys.js")),
+    (
+        "/lib/navigation.js",
+        JS,
+        include_bytes!("page/lib/navigation.js"),
+    ),
+    (
+        "/lib/rowcache.js",
+        JS,
+        include_bytes!("page/lib/rowcache.js"),
+    ),
+    (
+        "/lib/viewport.js",
+        JS,
+        include_bytes!("page/lib/viewport.js"),
+    ),
     (
         "/csview.svg",
         "image/svg+xml",

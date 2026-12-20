@@ -1,7 +1,6 @@
 {
   "app.name": "csview",
   "app.title_with_file": "{file} — csview",
-
   "cli.description": "Um visualizador e editor rápido para arquivos CSV muito grandes.",
   "cli.usage": "Uso",
   "cli.usage_line": "csview [opções] [arquivo ...]",
@@ -20,7 +19,6 @@
   "cli.error.bad_encoding": "'{value}' não é uma codificação conhecida: use utf-8, windows-1252 ou latin-1",
   "cli.error.not_a_file": "'{path}' não é um arquivo",
   "cli.error.window": "não foi possível abrir a janela: {reason}",
-
   "action.move": "Move a célula ativa",
   "action.jump": "Vai até a borda dos dados",
   "action.extend": "Estende a seleção",
@@ -56,13 +54,11 @@
   "action.zoom_reset": "Zoom original",
   "action.settings": "Configurações",
   "action.help": "Ajuda dos atalhos",
-
   "dialog.open_title": "Abrir um arquivo CSV",
   "dialog.open": "Abrir",
   "dialog.cancel": "Cancelar",
   "dialog.filter_csv": "Arquivos CSV e TSV",
   "dialog.filter_all": "Todos os arquivos",
-
   "tabs.label": "Arquivos abertos",
   "tabs.new_tab": "Nova aba",
   "toolbar.label": "Ações",
@@ -70,5 +66,22 @@
   "start.formats": "CSV e TSV, separados por vírgula, ponto e vírgula, tab ou barra vertical.",
   "start.drop": "ou arraste um arquivo para esta janela",
   "status.no_file": "Nenhum arquivo aberto",
-  "status.open_failed": "Não foi possível abrir {file}: {reason}"
+  "status.open_failed": "Não foi possível abrir {file}: {reason}",
+  "grid.label": "Dados",
+  "grid.corner": "Número da linha",
+  "editbar.label": "Conteúdo da célula ativa",
+  "status.rows": "{rows} linhas",
+  "status.rows_one": "1 linha",
+  "status.indexing": "Indexando… {percent}% · ~{rows} linhas",
+  "status.cell": "Linha {row}, coluna {letter} ({title})",
+  "status.ragged": "{count} linhas com colunas a mais ou a menos",
+  "status.ragged_one": "1 linha com colunas a mais ou a menos",
+  "status.delimiter": "Delimitador: {name}",
+  "delimiter.comma": "vírgula",
+  "delimiter.semicolon": "ponto e vírgula",
+  "delimiter.tab": "tab",
+  "delimiter.pipe": "barra vertical",
+  "encoding.utf-8": "UTF-8",
+  "encoding.utf-8-bom": "UTF-8 com BOM",
+  "encoding.windows-1252": "Windows-1252"
 }

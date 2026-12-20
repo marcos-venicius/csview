@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  clampTop,
+  columnOffsets,
+  ensureColumnVisible,
+  ensureVisible,
+  MIN_THUMB,
+  maxTop,
+  ROW_HEIGHT,
+  thumb,
+  topFromThumb,
+  visibleColumns,
+  visibleRows,
+  wheelRows,
+} from "./viewport.js";
+
+test("the last screenful is the limit", () => {
+  assert.equal(maxTop(100, 10), 90);
+  assert.equal(maxTop(5, 10), 0);
+  assert.equal(maxTop(10, 10), 0);
+  assert.equal(clampTop(-3, 100, 10), 0);
+  assert.equal(clampTop(95, 100, 10), 90);
+  assert.equal(clampTop(42.5, 100, 10), 42.5);
+});
+
+test("rows on screen", () => {
+  assert.deepEqual(visibleRows(0, 10, 100), { first: 0, count: 10, offset: 0 });
+  assert.deepEqual(visibleRows(4.5, 10, 100), { first: 4, count: 11, offset: 0.5 });
+  assert.deepEqual(visibleRows(0, 10.5, 100), { first: 0, count: 11, offset: 0 });
+  assert.deepEqual(visibleRows(0, 10, 3), { first: 0, count: 3, offset: 0 });
+  assert.deepEqual(visibleRows(0, 10, 0), { first: 0, count: 0, offset: 0 });
+  assert.deepEqual(visibleRows(5, 10, 3), { first: 5, count: 0, offset: 0 });
+});
+
+test("bringing a row on screen", () => {
+  assert.equal(ensureVisible(10, 12, 10), 10);
+  assert.equal(ensureVisible(10, 10, 10), 10);
+  assert.equal(ensureVisible(10, 5, 10), 5);
+  assert.equal(ensureVisible(10, 19, 10), 10);
+  assert.equal(ensureVisible(10, 20, 10), 11);
+  assert.equal(ensureVisible(10, 20, 10.5), 11);
+  assert.equal(ensureVisible(10.5, 10, 10), 10);
+  assert.equal(ensureVisible(10, 20, 0.5), 20);
+});
+
+test("the thumb", () => {
+  assert.deepEqual(thumb(0, 5, 10, 400), { size: 400, position: 0 });
+  assert.deepEqual(thumb(0, 10, 10, 400), { size: 400, position: 0 });
+  assert.deepEqual(thumb(0, 40, 10, 400), { size: 100, position: 0 });
+  assert.deepEqual(thumb(30, 40, 10, 400), { size: 100, position: 300 });
+  assert.deepEqual(thumb(15, 40, 10, 400), { size: 100, position: 150 });
+  assert.deepEqual(thumb(0, 50_000_000, 30, 400), { size: MIN_THUMB, position: 0 });
+  assert.equal(thumb(49_999_970, 50_000_000, 30, 400).position, 400 - MIN_THUMB);
+  assert.equal(thumb(0, 11, 10, 10).size, 10);
+});
+
+test("dragging the thumb", () => {
+  assert.equal(topFromThumb(0, 40, 10, 400), 0);
+  assert.equal(topFromThumb(150, 40, 10, 400), 15);
+  assert.equal(topFromThumb(300, 40, 10, 400), 30);
+  assert.equal(topFromThumb(999, 40, 10, 400), 30);
+  assert.equal(topFromThumb(-5, 40, 10, 400), 0);
+  assert.equal(topFromThumb(100, 5, 10, 400), 0);
+  // A track too short for anything but a full thumb cannot scroll.
+  assert.equal(topFromThumb(5, 40, 10, 10), 0);
+  assert.equal(topFromThumb(0, 40, 10, 10), 0);
+  for (const top of [0, 7, 22.5, 30]) {
+    const { position } = thumb(top, 40, 10, 400);
+    assert.equal(topFromThumb(position, 40, 10, 400), top);
+  }
+});
+
+test("wheel deltas in each unit", () => {
+  assert.equal(wheelRows(ROW_HEIGHT * 3, 0, 20), 3);
+  assert.equal(wheelRows(-2, 1, 20), -2);
+  assert.equal(wheelRows(1, 2, 20), 20);
+  assert.equal(wheelRows(-1, 2, 20), -20);
+});
+
+test("column offsets", () => {
+  assert.deepEqual(columnOffsets([]), [0]);
+  assert.deepEqual(columnOffsets([100, 50, 80]), [0, 100, 150, 230]);
+});
+
+test("columns on screen", () => {
+  const offsets = columnOffsets([100, 50, 80, 120]);
+  assert.deepEqual(visibleColumns(offsets, 0, 120), { first: 0, end: 2 });
+  assert.deepEqual(visibleColumns(offsets, 0, 100), { first: 0, end: 1 });
+  assert.deepEqual(visibleColumns(offsets, 100, 50), { first: 1, end: 2 });
+  assert.deepEqual(visibleColumns(offsets, 99, 2), { first: 0, end: 2 });
+  assert.deepEqual(visibleColumns(offsets, 160, 1000), { first: 2, end: 4 });
+  assert.deepEqual(visibleColumns(offsets, 0, 1000), { first: 0, end: 4 });
+  assert.deepEqual(visibleColumns(columnOffsets([]), 0, 500), { first: 0, end: 0 });
+  assert.deepEqual(visibleColumns(offsets, 5000, 100), { first: 4, end: 4 });
+  assert.deepEqual(visibleColumns(offsets, 350, 100), { first: 4, end: 4 });
+});
+
+test("bringing a column on screen", () => {
+  const offsets = columnOffsets([100, 50, 80, 120]);
+  assert.equal(ensureColumnVisible(offsets, 1, 0, 200), 0);
+  assert.equal(ensureColumnVisible(offsets, 0, 120, 200), 0);
+  assert.equal(ensureColumnVisible(offsets, 3, 0, 200), 150);
+  assert.equal(ensureColumnVisible(offsets, 2, 0, 230), 0);
+  assert.equal(ensureColumnVisible(offsets, 2, 0, 229), 1);
+  assert.equal(ensureColumnVisible(offsets, 3, 0, 100), 230);
+  assert.equal(ensureColumnVisible(offsets, 1, 100, 50), 100);
+});

@@ -9,10 +9,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tao::dpi::LogicalSize;
-use tao::event::{Event, WindowEvent};
+use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Window, WindowBuilder};
 use wry::http::Response as HttpResponse;
@@ -21,7 +21,8 @@ use wry::{WebView, WebViewBuilder};
 use super::i18n::Strings;
 use super::ipc::{self, Message};
 use super::protocol::{self, SCHEME};
-use crate::application::document::Document;
+use super::view;
+use crate::application::document::{Document, Progress};
 use crate::application::ports::Store;
 use crate::application::settings::{Language, Theme};
 use crate::application::state::{Geometry, State};
@@ -34,6 +35,14 @@ const DEFAULT_SIZE: (f64, f64) = (1200.0, 800.0);
 /// How long the window waits hidden for the page before it is shown anyway,
 /// so that a page that never answers still leaves a window to close.
 const REVEAL_ANYWAY: Duration = Duration::from_secs(5);
+
+/// How often the page hears how indexing is going, and rows it asked for
+/// before indexing reached them are tried again.
+const TICK: Duration = Duration::from_millis(100);
+
+/// The most row requests kept waiting for indexing. The grid only asks for
+/// what is on screen and just below it, so older ones are no longer wanted.
+const MAX_WAITING: usize = 16;
 
 /// File name extensions the file chooser offers first, in both cases since
 /// GTK's patterns are case-sensitive.
@@ -103,6 +112,8 @@ pub fn run(launch: Launch) -> Result<(), String> {
         overrides: launch.overrides,
         pending: launch.files.into_iter().next(),
         document: None,
+        sent: None,
+        waiting: Vec::new(),
         state: launch.state,
         answered: false,
     };
@@ -114,8 +125,8 @@ pub fn run(launch: Launch) -> Result<(), String> {
     });
 
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
         match event {
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => app.tick(),
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
@@ -125,8 +136,18 @@ pub fn run(launch: Launch) -> Result<(), String> {
             }
             Event::UserEvent(UserEvent::Page(Message::Ready)) => app.ready(),
             Event::UserEvent(UserEvent::Page(Message::Pick)) => app.pick(),
+            Event::UserEvent(UserEvent::Page(Message::Rows { first, count })) => {
+                app.rows(first, count);
+            }
             Event::UserEvent(UserEvent::Reveal) => app.reveal(),
             _ => {}
+        }
+        if *control_flow != ControlFlow::Exit {
+            *control_flow = if app.busy() {
+                ControlFlow::WaitUntil(Instant::now() + TICK)
+            } else {
+                ControlFlow::Wait
+            };
         }
     })
 }
@@ -141,6 +162,10 @@ struct App {
     pending: Option<PathBuf>,
     /// The open file. Tabs come later; for now there is one.
     document: Option<Document>,
+    /// The progress the page was last told of.
+    sent: Option<Progress>,
+    /// Row requests indexing has not reached yet, oldest first.
+    waiting: Vec<(usize, usize)>,
     state: Box<dyn Store<State>>,
     /// Whether the page has said it is ready.
     answered: bool,
@@ -173,6 +198,8 @@ impl App {
             self.window.set_maximized(geometry.maximized);
         }
         self.window.set_visible(true);
+        // The keyboard goes to the page from the start, not after a click.
+        self.webview.focus().ok();
     }
 
     /// Keeps the window's size for next time. Called as the window closes;
@@ -210,9 +237,12 @@ impl App {
         match MappedFile::open(path) {
             Ok(file) => {
                 self.document = Some(Document::open(Arc::new(file), &self.overrides));
+                self.sent = None;
+                self.waiting.clear();
                 self.window
                     .set_title(&self.strings.fill("app.title_with_file", &[("file", &name)]));
                 self.call("opened", &name);
+                self.tick();
             }
             Err(error) => {
                 let message = self.strings.fill(
@@ -224,12 +254,55 @@ impl App {
         }
     }
 
+    /// Whether something is still to come: indexing, or rows waiting for it.
+    fn busy(&self) -> bool {
+        !self.waiting.is_empty() || self.sent.is_some_and(|progress| !progress.complete)
+    }
+
+    /// Tells the page how indexing is going, when that changed, and serves
+    /// the rows indexing has now reached.
+    fn tick(&mut self) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        let progress = document.progress();
+        if self.sent != Some(progress) {
+            self.sent = Some(progress);
+            let message = view::document(document.dialect(), document.header(), &progress);
+            self.script(&format!("window.csview.document({message})"));
+        }
+        for (first, count) in std::mem::take(&mut self.waiting) {
+            self.rows(first, count);
+        }
+    }
+
+    /// Sends the page `count` rows from `first`, or keeps the request for
+    /// when indexing reaches them.
+    fn rows(&mut self, first: usize, count: usize) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        if let Some(rows) = document.rows(first, count) {
+            let rows = serde_json::to_string(&rows).unwrap_or_default();
+            self.script(&format!("window.csview.rows({first}, {rows})"));
+        } else {
+            self.waiting.retain(|&waiting| waiting != (first, count));
+            self.waiting.push((first, count));
+            if self.waiting.len() > MAX_WAITING {
+                self.waiting.remove(0);
+            }
+        }
+    }
+
     /// Calls `window.csview.<function>(argument)` in the page.
     fn call(&self, function: &str, argument: &str) {
         let argument = serde_json::to_string(argument).unwrap_or_default();
-        self.webview
-            .evaluate_script(&format!("window.csview.{function}({argument})"))
-            .ok();
+        self.script(&format!("window.csview.{function}({argument})"));
+    }
+
+    /// Runs `script` in the page.
+    fn script(&self, script: &str) {
+        self.webview.evaluate_script(script).ok();
     }
 }
 

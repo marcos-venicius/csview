@@ -59,6 +59,23 @@
       </button>
     </div>
 
+    <div id="editbar" hidden>
+      <div id="cell-ref"></div>
+      <textarea id="cell-content" rows="1" readonly spellcheck="false" data-i18n-label="editbar.label"></textarea>
+    </div>
+
+    <div id="grid" hidden>
+      <div id="corner" data-i18n-label="grid.corner"></div>
+      <div id="header"><div id="header-inner"></div></div>
+      <div id="numbers"><div id="numbers-inner"></div></div>
+      <!-- biome-ignore lint/a11y/useSemanticElements: a virtualised grid draws only the rows on screen, which a table cannot -->
+      <div id="body" role="grid" tabindex="0" data-i18n-label="grid.label">
+        <div id="sizer"></div>
+        <div id="rows"></div>
+      </div>
+      <div id="vscroll"><div id="thumb"></div></div>
+    </div>
+
     <main id="start">
       <div class="drop">
         <img src="/csview.svg" width="64" height="64" alt="" />
@@ -70,6 +87,13 @@
       </div>
     </main>
 
-    <footer id="status"><span id="status-text" data-i18n="status.no_file"></span></footer>
+    <footer id="status">
+      <span id="status-text" data-i18n="status.no_file"></span>
+      <span id="status-rows"></span>
+      <span id="status-cell"></span>
+      <span id="status-ragged" class="warning"></span>
+      <span id="status-delimiter"></span>
+      <span id="status-encoding"></span>
+    </footer>
   </body>
 </html>

@@ -111,8 +111,13 @@ fn used_keys() -> BTreeSet<String> {
     for file in sources {
         let text = fs::read_to_string(&file).unwrap();
         for opener in openers {
-            for piece in text.split(opener).skip(1) {
-                let key = piece.split('"').next().unwrap();
+            for (at, _) in text.match_indices(opener) {
+                // `t("` must be the call itself, not the end of `closest("`.
+                let before = text[..at].chars().next_back().unwrap_or(' ');
+                if opener == "t(\"" && (before.is_alphanumeric() || before == '_') {
+                    continue;
+                }
+                let key = text[at + opener.len()..].split('"').next().unwrap();
                 if key.contains('.') && !key.contains(' ') {
                     used.insert(key.to_owned());
                 }

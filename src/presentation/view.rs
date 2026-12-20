@@ -1,0 +1,134 @@
+//! What Rust tells the page about an open file, as the JSON the page reads.
+
+use serde_json::{Value, json};
+
+use crate::application::document::Progress;
+use crate::domain::columns::{column_letters, column_titles};
+use crate::domain::dialect::{Dialect, Encoding};
+
+/// The file as the grid and the status bar need it: its columns, how many
+/// rows it has (or is expected to have, while indexing), how far indexing
+/// has got, its dialect and how many rows are ragged.
+#[must_use]
+pub fn document(dialect: Dialect, header: Option<&[String]>, progress: &Progress) -> Value {
+    let titles = column_titles(header, progress.columns);
+    let columns: Vec<Value> = titles
+        .into_iter()
+        .enumerate()
+        .map(|(index, title)| json!({ "title": title, "letter": column_letters(index) }))
+        .collect();
+    json!({
+        "columns": columns,
+        "rows": progress.rows,
+        "estimatedRows": progress.estimated_rows(),
+        "complete": progress.complete,
+        "percent": percent(progress),
+        "delimiter": char::from(dialect.delimiter).to_string(),
+        "encoding": encoding_name(dialect.encoding),
+        "raggedRows": progress.ragged_rows,
+    })
+}
+
+/// How much of the file has been indexed, from 0 to 100. 100 only once
+/// indexing is complete, so the status bar never shows 100% while waiting.
+fn percent(progress: &Progress) -> usize {
+    if progress.complete {
+        return 100;
+    }
+    if progress.bytes_total == 0 {
+        return 0;
+    }
+    (progress.bytes_scanned.saturating_mul(100) / progress.bytes_total).min(99)
+}
+
+/// The encoding as the page names it.
+const fn encoding_name(encoding: Encoding) -> &'static str {
+    match encoding {
+        Encoding::Utf8 { bom: false } => "utf-8",
+        Encoding::Utf8 { bom: true } => "utf-8-bom",
+        Encoding::Windows1252 => "windows-1252",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn progress(bytes_scanned: usize, complete: bool) -> Progress {
+        Progress {
+            bytes_scanned,
+            bytes_total: 1000,
+            rows: 10,
+            complete,
+            columns: 3,
+            ragged_rows: 2,
+        }
+    }
+
+    const DIALECT: Dialect = Dialect {
+        delimiter: b';',
+        encoding: Encoding::Utf8 { bom: true },
+        has_header: true,
+    };
+
+    #[test]
+    fn describes_the_file() {
+        let header = vec!["id".to_owned(), "nome".to_owned()];
+        let value = document(DIALECT, Some(&header), &progress(250, false));
+        assert_eq!(
+            value,
+            json!({
+                "columns": [
+                    { "title": "id", "letter": "A" },
+                    { "title": "nome", "letter": "B" },
+                    { "title": "C", "letter": "C" },
+                ],
+                "rows": 10,
+                "estimatedRows": 40,
+                "complete": false,
+                "percent": 25,
+                "delimiter": ";",
+                "encoding": "utf-8-bom",
+                "raggedRows": 2,
+            })
+        );
+    }
+
+    #[test]
+    fn percentages() {
+        assert_eq!(percent(&progress(0, false)), 0);
+        assert_eq!(percent(&progress(999, false)), 99);
+        assert_eq!(percent(&progress(1000, false)), 99);
+        assert_eq!(percent(&progress(1000, true)), 100);
+        let empty = Progress {
+            bytes_total: 0,
+            ..progress(0, false)
+        };
+        assert_eq!(percent(&empty), 0);
+        assert_eq!(
+            percent(&Progress {
+                bytes_total: 0,
+                ..progress(0, true)
+            }),
+            100
+        );
+    }
+
+    #[test]
+    fn encodings() {
+        assert_eq!(encoding_name(Encoding::Utf8 { bom: false }), "utf-8");
+        assert_eq!(encoding_name(Encoding::Utf8 { bom: true }), "utf-8-bom");
+        assert_eq!(encoding_name(Encoding::Windows1252), "windows-1252");
+    }
+
+    #[test]
+    fn a_tab_is_sent_as_a_tab() {
+        let tab = Dialect {
+            delimiter: b'\t',
+            ..DIALECT
+        };
+        let value = document(tab, None, &progress(1000, true));
+        assert_eq!(value["delimiter"], "\t");
+        assert_eq!(value["columns"][0]["title"], "A");
+    }
+}

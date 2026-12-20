@@ -10,6 +10,13 @@ pub enum Message {
     Ready,
     /// The user asked for a file to open.
     Pick,
+    /// The grid needs `count` rows from row `first` (counted from 0).
+    Rows {
+        /// The first row.
+        first: usize,
+        /// How many rows.
+        count: usize,
+    },
 }
 
 /// The message in `body`, or `None` for anything that is not one.
@@ -26,6 +33,13 @@ mod tests {
     fn decodes_each_message() {
         assert_eq!(decode(r#"{"type":"ready"}"#), Some(Message::Ready));
         assert_eq!(decode(r#"{"type":"pick"}"#), Some(Message::Pick));
+        assert_eq!(
+            decode(r#"{"type":"rows","first":10,"count":128}"#),
+            Some(Message::Rows {
+                first: 10,
+                count: 128
+            })
+        );
     }
 
     #[test]
@@ -33,5 +47,6 @@ mod tests {
         assert_eq!(decode(r#"{"type":"explode"}"#), None);
         assert_eq!(decode("ready"), None);
         assert_eq!(decode("{}"), None);
+        assert_eq!(decode(r#"{"type":"rows","first":-1,"count":1}"#), None);
     }
 }
