@@ -16,6 +16,14 @@ naming, behaviour at edge cases, UI wording, file layout and any choice the requ
 do not settle. A short question costs less than a wrong implementation. When you ask,
 say what the options are and which one you recommend.
 
+**`REQUIREMENTS.md` always says what csview does now.** Every requirement and every
+decision about behaviour goes into it, in the same change that makes it true: a
+requirement that changes is updated in place, a new one is added, one dropped is removed.
+That includes the answers the user gives to your questions (edge cases, limits, wording,
+shortcuts) and the choices you make where nothing was said and the user accepts them.
+A decision that lives only in the conversation, in memory or in the code is lost to the
+next session. When code and `REQUIREMENTS.md` disagree, stop and ask which one is right.
+
 **English everywhere in the repository.** Code, identifiers, comments, commit messages,
 documentation, test names and log messages are written in US English. The only
 Portuguese in the repository is the pt-BR translation file of the UI strings.
