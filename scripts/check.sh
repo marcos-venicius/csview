@@ -122,8 +122,20 @@ if grep -q '\.rs$' <<<"${changed}"; then
   changes_diff >target/changes.diff
   # Exit status 3 means some mutants made the tests hang (an endless loop,
   # say) and none survived: a mutant that never lets the tests pass is caught.
+  # Each test binary runs with at most 1 GiB of memory (the tests need under
+  # 200 MiB): a mutant that allocates without end, such as an iterator that
+  # never ends being collected, gets its tests killed, which catches it,
+  # before it takes the whole machine's memory.
+  need systemd-run "a systemd user session"
+  runner="systemd-run --user --scope --quiet -p MemoryMax=1G -p MemorySwapMax=0 --"
+  # cargo-mutants builds its copy of the tree in TMPDIR, which takes several
+  # GiB; /tmp is often a small tmpfs with a quota, so the copy goes under
+  # target/ instead.
+  mkdir -p target/mutants-tmp
   status=0
-  cargo mutants --in-diff target/changes.diff || status=$?
+  TMPDIR="${PWD}/target/mutants-tmp" \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="${runner}" \
+    cargo mutants --in-diff target/changes.diff || status=$?
   if ((status != 0 && status != 3)); then
     exit "${status}"
   fi
