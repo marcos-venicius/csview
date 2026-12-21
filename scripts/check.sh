@@ -121,7 +121,9 @@ if grep -q '\.rs$' <<<"${changed}"; then
   mkdir -p target
   changes_diff >target/changes.diff
   # Exit status 3 means some mutants made the tests hang (an endless loop,
-  # say) and none survived: a mutant that never lets the tests pass is caught.
+  # say): a mutant that never lets the tests pass is caught. But cargo-mutants
+  # also exits with 3 when a mutant survived alongside those timeouts, so the
+  # list of mutants that survived decides, not the status alone.
   # Each test binary runs with at most 1 GiB of memory (the tests need under
   # 200 MiB): a mutant that allocates without end, such as an iterator that
   # never ends being collected, gets its tests killed, which catches it,
@@ -138,6 +140,11 @@ if grep -q '\.rs$' <<<"${changed}"; then
     cargo mutants --in-diff target/changes.diff || status=$?
   if ((status != 0 && status != 3)); then
     exit "${status}"
+  fi
+  if [[ -s mutants.out/missed.txt ]]; then
+    echo "check: mutants survived:" >&2
+    cat mutants.out/missed.txt >&2
+    exit 2
   fi
 fi
 
