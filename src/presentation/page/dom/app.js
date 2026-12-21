@@ -17,6 +17,7 @@ import { GoToRow } from "./gotorow.js";
 import { Grid } from "./grid.js";
 import { HelpScreen } from "./help.js";
 import { RecentList } from "./recent.js";
+import { CloseQuestion, SaveAsQuestion } from "./saving.js";
 import { scroller } from "./scroller.js";
 import { SettingsScreen } from "./settings.js";
 import { SortBar } from "./sortbar.js";
@@ -51,6 +52,8 @@ const editor = new CellEditor(grid, send);
 grid.editor = editor;
 const unheld = new UnheldQuestion(t, send, () => grid.refresh());
 const discard = new DiscardQuestion();
+const saveAs = new SaveAsQuestion(send);
+const closing = new CloseQuestion(t, send);
 help.draw(t, shortcutList);
 // Every box that scrolls, by code (dom/scroller.js); a dialog's body reads
 // the keys of the dialog, which has the keyboard while nothing in it does.
@@ -118,6 +121,19 @@ function undo(redo) {
   }
 }
 
+/** Saves the file shown over itself or, `as`, asks how to save it elsewhere. */
+function save(as) {
+  if (!grid.doc) {
+    return;
+  }
+  editor.commit(null, false);
+  if (as) {
+    saveAs.ask(shown, grid.doc);
+  } else {
+    send({ type: "save", tab: shown });
+  }
+}
+
 /** Asks Rust to draw the grid of the file shown larger, smaller or at 100%. */
 function zoom(change) {
   if (grid.doc) {
@@ -128,6 +144,8 @@ function zoom(change) {
 /** What each action does, for the actions the page handles so far. */
 const actions = {
   open: () => send({ type: "pick" }),
+  save: () => save(false),
+  save_as: () => save(true),
   new_tab: () => strip.add(),
   close_tab: () => strip.close(strip.active),
   next_tab: () => strip.select(cycle(strip.active, strip.list.length, 1)),
@@ -223,6 +241,7 @@ function showStart() {
   document.getElementById("find-button").disabled = true;
   document.getElementById("undo-button").disabled = true;
   document.getElementById("redo-button").disabled = true;
+  document.getElementById("save-button").disabled = true;
   sortBar.draw(0, null);
 }
 
@@ -271,7 +290,9 @@ document.addEventListener("keydown", (event) => {
     goTo.open ||
     copyConfirm.open ||
     unheld.open ||
-    discard.open;
+    discard.open ||
+    saveAs.open ||
+    closing.open;
   if (copying?.running && keyOf(event) === "Escape" && !modal) {
     event.preventDefault();
     send({ type: "cancel-copy", tab: copying.tab });
@@ -309,6 +330,7 @@ window.csview = {
     fileOptions.hide();
     goTo.hide();
     copyConfirm.hide();
+    saveAs.hide();
     // The search was in the tab left: it stops there.
     findBar.hide();
     shown = tab.id;
@@ -329,6 +351,15 @@ window.csview = {
       document.getElementById("find-button").disabled = false;
       document.getElementById("undo-button").disabled = !doc.edits.undo;
       document.getElementById("redo-button").disabled = !doc.edits.redo;
+      const lock = doc.edits.lock;
+      document.getElementById("save-button").disabled = !doc.edits.modified || lock !== "open";
+      document.getElementById("cell-content").readOnly = lock !== "open";
+      const status = document.getElementById("status-lock");
+      if (lock === "readonly") {
+        status.textContent = t("save.readonly");
+      } else if (lock === "open") {
+        status.textContent = "";
+      }
       sortBar.draw(tab, doc);
       findBar.update(tab, doc);
     }
@@ -379,6 +410,24 @@ window.csview = {
   /** The search's text cannot be looked for: why. */
   findFailed(reason) {
     findBar.failed(reason);
+  },
+  /** How far the save of tab `tab` has got. */
+  saving(tab, progress) {
+    if (tab === shown) {
+      document.getElementById("status-lock").textContent = t("save.saving", {
+        percent: progress.percent,
+      });
+    }
+  },
+  /** Tab `tab`'s file was saved, as `name`. */
+  saved(tab, name) {
+    if (tab === shown) {
+      notice(t("save.done", { file: name }));
+    }
+  },
+  /** Asks what to do with the unsaved changes of the files being closed. */
+  closeAsk(asked) {
+    closing.ask(asked.files);
   },
   /** Characters the file's encoding cannot hold were typed in a cell. */
   unheld(tab, asked) {

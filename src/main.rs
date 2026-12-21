@@ -64,6 +64,7 @@ fn main() -> ExitCode {
             .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.clone()))
             .collect(),
         overrides: invocation.overrides,
+        readonly: invocation.readonly,
         settings,
         system_language,
         settings_store: Box::new(settings_store),

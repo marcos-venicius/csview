@@ -13,6 +13,18 @@ impl ByteSource for Vec<u8> {
     }
 }
 
+/// Where a saved file is written: nothing shows at its path until it is
+/// committed, and dropping it uncommitted leaves the file as it was
+/// (FR-50).
+pub trait Sink: std::io::Write + Send {
+    /// Puts what was written in place of the file, at once.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be finished or put in place: the file stays as it was.
+    fn commit(self: Box<Self>) -> std::io::Result<()>;
+}
+
 /// A value kept on disk between runs, such as the settings.
 pub trait Store<T> {
     /// The stored value, or the default when there is none or it cannot be

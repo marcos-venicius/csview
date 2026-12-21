@@ -73,6 +73,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut("undo", &["Ctrl+Z"]),
     shortcut("redo", &["Ctrl+Shift+Z", "Ctrl+Y"]),
     shortcut("open", &["Ctrl+O"]),
+    shortcut("save", &["Ctrl+S"]),
+    shortcut("save_as", &["Ctrl+Shift+S"]),
     shortcut("new_tab", &["Ctrl+T"]),
     shortcut("close_tab", &["Ctrl+W"]),
     shortcut("next_tab", &["Ctrl+Tab"]),
@@ -173,6 +175,11 @@ mod tests {
             Some(entry("find_step", &["Enter", "Shift+Enter"], "find"))
         );
         assert_eq!(find("help"), Some(entry("help", &["F1"], "window")));
+        assert_eq!(find("save"), Some(entry("save", &["Ctrl+S"], "window")));
+        assert_eq!(
+            find("save_as"),
+            Some(entry("save_as", &["Ctrl+Shift+S"], "window"))
+        );
     }
 
     #[test]

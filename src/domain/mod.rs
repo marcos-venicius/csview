@@ -19,3 +19,4 @@ pub mod tally;
 pub mod tsv;
 pub mod types;
 pub mod values;
+pub mod write;

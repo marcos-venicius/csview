@@ -12,13 +12,15 @@ use super::filters::{self, FilterRequest, Problem};
 use super::finds::FindRequest;
 use super::ipc::View;
 use super::sorts::{self, SortRequest};
-use super::view::{self, Description, Editing};
+use super::view::{self, Description, Editing, Lock};
 use crate::application::counting::{CountProgress, CountRequest, Counting};
 use crate::application::document::{ColumnProfile, Document, Progress};
 use crate::application::editing::{Editor, Unheld};
 use crate::application::filtering::{FilterProgress, Filtering};
 use crate::application::finding::{FindProgress, Finding, Shown};
 use crate::application::options::FileOptions;
+use crate::application::ports::Sink;
+use crate::application::saving::{SaveError, Saving};
 use crate::application::scan::Overlay;
 use crate::application::selecting::{
     Copied, Copying, Measuring, Numbers, Range, SelectionProgress, cells_in, tally_row,
@@ -112,6 +114,13 @@ pub struct Sheet {
     /// Counts the changes to the cells, so that the page reads its rows
     /// again.
     edited: u64,
+    /// The save going on, if any (FR-50).
+    saving: Option<Saving>,
+    /// How far the save had got when the page was last told.
+    save_told: Option<SelectionProgress>,
+    /// Whether the file cannot be changed (FR-47): the command line said
+    /// so, or it cannot be written.
+    pub readonly: bool,
 }
 
 /// The count and the sum of a selection.
@@ -147,6 +156,7 @@ struct Sent {
     generation: u64,
     revision: u64,
     edited: u64,
+    lock: Lock,
 }
 
 /// Rows for the grid: their cells, and their numbers in the file (from 0)
@@ -198,6 +208,9 @@ impl Sheet {
             editor,
             seen: Arc::default(),
             edited: 0,
+            saving: None,
+            save_told: None,
+            readonly: false,
         }
     }
 
@@ -214,6 +227,12 @@ impl Sheet {
             || self.path.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         )
+    }
+
+    /// How the user chose to read it.
+    #[must_use]
+    pub const fn options(&self) -> FileOptions {
+        self.options
     }
 
     /// Whether this is the file at `path`, named as [`Sheet::path`] is.
@@ -252,6 +271,7 @@ impl Sheet {
             generation: self.generation,
             revision: self.revision,
             edited: self.edited,
+            lock: self.lock(),
         };
         if self.sent == Some(sent) {
             return None;
@@ -260,10 +280,7 @@ impl Sheet {
         let profiles = self.profiles();
         Some(view::document(&Description {
             // The encoding it is to be saved in, once a cell needed UTF-8.
-            dialect: Dialect {
-                encoding: self.editor.encoding(),
-                ..self.document.dialect()
-            },
+            dialect: self.save_dialect(),
             header: self.document.header(),
             progress: &sent.progress,
             found: self.document.profiles(),
@@ -288,6 +305,7 @@ impl Sheet {
                 modified: self.editor.is_modified(),
                 undo: self.editor.can_undo(),
                 redo: self.editor.can_redo(),
+                lock: sent.lock,
             },
         }))
     }
@@ -317,6 +335,7 @@ impl Sheet {
                     .measure_told
                     .is_some_and(|(_, progress, _)| progress.complete)
             || self.copying.is_some()
+            || self.saving.is_some()
     }
 
     /// Sorts the rows by `requests`, in priority order, or puts them back in
@@ -421,6 +440,95 @@ impl Sheet {
         self.editor.is_modified()
     }
 
+    /// How the file is saved over itself (FR-19): as it was read, in UTF-8
+    /// once a cell needed it.
+    #[must_use]
+    pub fn save_dialect(&self) -> Dialect {
+        Dialect {
+            encoding: self.editor.encoding(),
+            ..self.document.dialect()
+        }
+    }
+
+    /// Whether the cells can change now: not in a read-only file, nor
+    /// while the file is being saved (FR-47, FR-50).
+    #[must_use]
+    pub fn lock(&self) -> Lock {
+        if self.readonly {
+            Lock::ReadOnly
+        } else if self.saving.is_some() {
+            Lock::Saving
+        } else {
+            Lock::Open
+        }
+    }
+
+    fn locked(&self) -> bool {
+        self.lock() != Lock::Open
+    }
+
+    /// Starts saving the file with its changes, as `target` says, into
+    /// `sink` (FR-48 to FR-50), and says whether it did: not while a save
+    /// is going on. The cells cannot change until it ends.
+    pub fn save(&mut self, target: Dialect, sink: Box<dyn Sink>) -> bool {
+        if self.saving.is_some() {
+            return false;
+        }
+        let edits = Arc::clone(self.editor.edits());
+        self.saving = Some(self.document.save(target, edits, sink));
+        self.save_told = None;
+        true
+    }
+
+    /// Whether a save is going on.
+    #[must_use]
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    /// How far the save has got, when that moved on since the page was
+    /// last told, as [`view::job_progress`] makes it.
+    pub fn update_save(&mut self) -> Option<Value> {
+        let (scanned, complete) = self.saving.as_ref()?.progress();
+        let progress = SelectionProgress { scanned, complete };
+        if self.save_told == Some(progress) {
+            return None;
+        }
+        self.save_told = Some(progress);
+        Some(view::job_progress(
+            &progress,
+            self.document.progress().bytes_total,
+        ))
+    }
+
+    /// How the save ended, once it has: only the first call gets it. The
+    /// cells can change again.
+    pub fn take_saved(&mut self) -> Option<Result<(), SaveError>> {
+        let result = self.saving.as_ref()?.take()?;
+        self.saving = None;
+        self.save_told = None;
+        Some(result)
+    }
+
+    /// Takes on what the user had set in `from`, the same file before it
+    /// was saved and read again: where they were, the zoom, the types
+    /// chosen, the filters and the sort. A filter that no longer reads is
+    /// dropped.
+    pub fn carry_over(&mut self, from: Sheet) {
+        let language = from.language;
+        self.view = from.view;
+        self.zoom = from.zoom;
+        self.language = language;
+        self.choices = from.choices;
+        self.revision += 1;
+        if !from.filters.is_empty() {
+            self.apply(from.filters, language).ok();
+        }
+        if !from.sort.is_empty() {
+            self.set_sort(from.sort, language);
+        }
+    }
+
     /// Whether the file may be read again: that drops the changes, so with
     /// changes only once the user agreed to (`discard`).
     #[must_use]
@@ -455,6 +563,9 @@ impl Sheet {
         text: &str,
         unheld: Option<Unheld>,
     ) -> Result<bool, Vec<char>> {
+        if self.locked() {
+            return Ok(false);
+        }
         let Some(row) = self.file_row(position) else {
             return Ok(false);
         };
@@ -466,6 +577,9 @@ impl Sheet {
     /// Clears the cells of `range` (FR-33), and says whether it could: not
     /// while the rows it covers are still being found.
     pub fn clear(&mut self, range: &Range) -> bool {
+        if self.locked() {
+            return true;
+        }
         let Some(rows) = self.mask(range) else {
             return false;
         };
@@ -507,6 +621,9 @@ impl Sheet {
     /// about is shown now: its place among the rows shown, or the first
     /// shown after it, and its column.
     pub fn undo(&mut self) -> Option<(usize, usize)> {
+        if self.locked() {
+            return None;
+        }
         let spot = self.editor.undo();
         self.changed();
         self.place_of(spot?)
@@ -514,6 +631,9 @@ impl Sheet {
 
     /// Makes again the last change undone, as [`Sheet::undo`] says.
     pub fn redo(&mut self) -> Option<(usize, usize)> {
+        if self.locked() {
+            return None;
+        }
         let spot = self.editor.redo();
         self.changed();
         self.place_of(spot?)
@@ -682,7 +802,7 @@ impl Sheet {
             return None;
         }
         self.copy_told = Some(progress);
-        Some(view::copying(
+        Some(view::job_progress(
             &progress,
             self.document.progress().bytes_total,
         ))
@@ -1045,6 +1165,7 @@ mod tests {
             generation: sheet.generation,
             revision: sheet.revision,
             edited: sheet.edited,
+            lock: sheet.lock(),
         };
         change(&mut sent);
         sent
@@ -1877,6 +1998,195 @@ mod tests {
         sheet.rows(0, 100).expect("the rows").cells
     }
 
+    /// A sink that puts what was written in `kept` once committed.
+    struct Kept(Vec<u8>, Arc<std::sync::Mutex<Option<Vec<u8>>>>);
+
+    impl std::io::Write for Kept {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Sink for Kept {
+        fn commit(self: Box<Self>) -> std::io::Result<()> {
+            *self.1.lock().expect("lock") = Some(self.0);
+            Ok(())
+        }
+    }
+
+    /// Starts saving `sheet` over itself, and gives where what is saved
+    /// lands.
+    fn start_save(sheet: &mut Sheet) -> Arc<std::sync::Mutex<Option<Vec<u8>>>> {
+        let kept = Arc::default();
+        let sink = Kept(Vec::new(), Arc::clone(&kept));
+        assert!(sheet.save(sheet.save_dialect(), Box::new(sink)));
+        kept
+    }
+
+    /// Waits for the save going on to end, and says how.
+    fn saved(sheet: &mut Sheet) -> Result<(), SaveError> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(result) = sheet.take_saved() {
+                return result;
+            }
+            assert!(Instant::now() < deadline, "the save never ended");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn saves_the_changes_and_keeps_the_cells_as_they_are_meanwhile() {
+        let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n2,Belem\n");
+        indexed(&sheet);
+        assert_eq!(sheet.lock(), Lock::Open);
+        assert_eq!(sheet.write(1, 1, "Natal", None), Ok(true));
+        let kept = start_save(&mut sheet);
+        assert!(sheet.is_saving());
+        assert!(sheet.working());
+        assert_eq!(sheet.lock(), Lock::Saving);
+        assert_eq!(sheet.update().expect("told")["edits"]["lock"], "saving");
+        // Nothing changes while the file is being saved.
+        assert_eq!(sheet.write(0, 1, "x", None), Ok(false));
+        assert!(
+            sheet.clear(&block((0, Some(1)), (0, 1))),
+            "nothing to wait for"
+        );
+        assert_eq!(sheet.undo(), None);
+        assert_eq!(sheet.redo(), None);
+        assert_eq!(cells(&sheet), [["1", "Rio"], ["2", "Natal"]]);
+        let sink = Kept(Vec::new(), Arc::default());
+        assert!(
+            !sheet.save(sheet.save_dialect(), Box::new(sink)),
+            "one save at a time"
+        );
+        assert_eq!(saved(&mut sheet), Ok(()));
+        assert_eq!(
+            kept.lock().expect("lock").as_deref(),
+            Some(&b"id,city\n1,Rio\n2,Natal\n"[..])
+        );
+        assert!(!sheet.is_saving());
+        assert_eq!(sheet.take_saved(), None, "told once");
+        assert_eq!(sheet.lock(), Lock::Open);
+        assert_eq!(sheet.update().expect("told")["edits"]["lock"], "open");
+        assert_eq!(sheet.write(0, 1, "x", None), Ok(true));
+    }
+
+    #[test]
+    fn the_page_hears_how_far_the_save_got() {
+        let mut sheet = sheet("a.csv", b"id\n1\n");
+        indexed(&sheet);
+        assert_eq!(sheet.update_save(), None, "no save");
+        start_save(&mut sheet);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sheet
+            .saving
+            .as_ref()
+            .is_some_and(|saving| saving.progress().1)
+        {
+            assert!(Instant::now() < deadline, "the save never ended");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(sheet.update_save(), Some(json!({ "percent": 100 })));
+        assert_eq!(sheet.update_save(), None, "told once");
+        assert_eq!(saved(&mut sheet), Ok(()));
+    }
+
+    #[test]
+    fn a_file_saved_in_utf8_after_an_edit_is_saved_so() {
+        let mut sheet = sheet("a.csv", b"a\nS\xE3o\n");
+        indexed(&sheet);
+        assert_eq!(sheet.save_dialect().encoding, Encoding::Windows1252);
+        sheet
+            .write(0, 0, "\u{3b1}", Some(Unheld::Switch))
+            .expect("written");
+        assert_eq!(sheet.save_dialect().encoding, Encoding::Utf8 { bom: false });
+        let kept = start_save(&mut sheet);
+        assert_eq!(saved(&mut sheet), Ok(()));
+        assert_eq!(
+            kept.lock().expect("lock").as_deref(),
+            Some("a\n\u{3b1}\n".as_bytes())
+        );
+    }
+
+    #[test]
+    fn a_read_only_file_cannot_change() {
+        let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n");
+        indexed(&sheet);
+        sheet.readonly = true;
+        assert_eq!(sheet.lock(), Lock::ReadOnly);
+        assert_eq!(sheet.update().expect("told")["edits"]["lock"], "readonly");
+        assert_eq!(sheet.write(0, 1, "x", None), Ok(false));
+        assert!(sheet.clear(&block((0, Some(0)), (0, 1))));
+        assert_eq!(cells(&sheet), [["1", "Rio"]]);
+        assert!(!sheet.is_modified());
+    }
+
+    #[test]
+    fn a_type_carried_over_is_told_to_the_page() {
+        use super::super::choices::KindRequest;
+        use super::super::filters::FormatRequest;
+        use crate::application::settings::Language::PtBr;
+        let bytes = b"id,n\n1,10\n";
+        let mut before = sheet("a.csv", bytes);
+        indexed(&before);
+        let text = TypeChoice {
+            kind: KindRequest::Text,
+            format: FormatRequest::Brazilian,
+        };
+        before.choose_type(1, Some(text), PtBr).expect("chosen");
+        let mut after = sheet("a.csv", bytes);
+        indexed(&after);
+        assert!(after.update().is_some());
+        after.carry_over(before);
+        let description = after.update().expect("told again");
+        assert_eq!(description["columns"][1]["chosen"], true);
+    }
+
+    #[test]
+    fn a_file_read_again_keeps_what_the_user_set() {
+        use super::super::choices::KindRequest;
+        use super::super::filters::FormatRequest;
+        use crate::application::settings::Language::PtBr;
+        use crate::application::zoom::ZoomChange;
+        let bytes = b"id,n\n1,10\n2,30\n3,20\n";
+        let mut before = sheet("a.csv", bytes);
+        indexed(&before);
+        let over =
+            json!([{ "column": 1, "rule": { "kind": "number", "order": "gt", "value": "15" } }]);
+        before.apply(requests(over), PtBr).expect("filtered");
+        before.set_sort(sort_by(1, "descending"), PtBr);
+        let brazilian = TypeChoice {
+            kind: KindRequest::Number,
+            format: FormatRequest::Brazilian,
+        };
+        before
+            .choose_type(1, Some(brazilian), PtBr)
+            .expect("chosen");
+        before.zoom = before.zoom.changed(ZoomChange::In);
+        let zoom = before.zoom;
+        let mut after = sheet("a.csv", bytes);
+        indexed(&after);
+        after.carry_over(before);
+        assert_eq!(after.zoom, zoom);
+        assert_eq!(after.choices.len(), 1);
+        let description = sorted(&mut after);
+        assert_eq!(description["filters"][0]["rule"]["value"], "15");
+        assert_eq!(description["sort"][0]["column"], 1);
+        assert_eq!(shown(&after), ["2", "3"]);
+        // With nothing set, nothing is run.
+        let mut plain = sheet("a.csv", bytes);
+        indexed(&plain);
+        plain.carry_over(sheet("a.csv", bytes));
+        assert!(plain.filter.is_none());
+        assert!(plain.sorting.is_none() && plain.sorted.is_none());
+    }
+
     #[test]
     fn the_file_is_read_again_over_changes_only_when_they_may_go() {
         let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n");
@@ -1917,17 +2227,17 @@ mod tests {
         let before = sheet.update().unwrap();
         assert_eq!(
             before["edits"],
-            json!({ "revision": 0, "modified": false, "undo": false, "redo": false })
+            json!({ "revision": 0, "modified": false, "undo": false, "redo": false, "lock": "open" })
         );
         sheet.write(0, 0, "2", None).unwrap();
         assert_eq!(
             sheet.update().unwrap()["edits"],
-            json!({ "revision": 1, "modified": true, "undo": true, "redo": false })
+            json!({ "revision": 1, "modified": true, "undo": true, "redo": false, "lock": "open" })
         );
         sheet.undo();
         assert_eq!(
             sheet.update().unwrap()["edits"],
-            json!({ "revision": 2, "modified": false, "undo": false, "redo": true })
+            json!({ "revision": 2, "modified": false, "undo": false, "redo": true, "lock": "open" })
         );
         assert_eq!(sheet.update(), None);
     }

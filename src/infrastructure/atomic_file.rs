@@ -1,8 +1,10 @@
 //! Writing a file so that it is never seen half written.
 
-use std::fs;
-use std::io;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+use crate::application::ports::Sink;
 
 /// Replaces `path` with `bytes`: they go to a temporary file in the same
 /// folder, which is then renamed over `path`. A crash leaves either the old
@@ -13,16 +15,98 @@ use std::path::Path;
 /// When the folder cannot be created or the file cannot be written or
 /// renamed. The temporary file is removed on failure.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let folder = folder_of(path);
-    fs::create_dir_all(folder)?;
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.tmp", std::process::id()));
-    let temporary = folder.join(name);
-    let written = fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
-    if written.is_err() {
-        fs::remove_file(&temporary).ok();
+    let mut file = AtomicFile::create(path)?;
+    file.write_all(bytes)?;
+    Box::new(file).commit()
+}
+
+/// A file written in place of `path` (FR-50): what is written goes to a
+/// temporary file in the same folder, with the permissions the file at
+/// `path` has, and takes its place, by a rename, only on
+/// [`Sink::commit`]. Dropped before that, it leaves nothing behind.
+#[derive(Debug)]
+pub struct AtomicFile {
+    path: PathBuf,
+    temporary: PathBuf,
+    file: Option<BufWriter<File>>,
+}
+
+impl AtomicFile {
+    /// Starts writing in place of `path`, creating its folder when needed.
+    ///
+    /// # Errors
+    ///
+    /// When the folder or the temporary file cannot be created.
+    pub fn create(path: &Path) -> io::Result<Self> {
+        let folder = folder_of(path);
+        fs::create_dir_all(folder)?;
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{}.tmp", std::process::id()));
+        let temporary = folder.join(name);
+        let file = File::create(&temporary)?;
+        let made = Self {
+            path: path.to_owned(),
+            temporary,
+            file: Some(BufWriter::new(file)),
+        };
+        if let Ok(existing) = fs::metadata(path) {
+            fs::set_permissions(&made.temporary, existing.permissions())?;
+        }
+        Ok(made)
     }
-    written
+
+    fn writer(&mut self) -> io::Result<&mut BufWriter<File>> {
+        self.file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the file was already put in place"))
+    }
+
+    /// Writes the data out to the disk and puts it in place.
+    fn finish(&mut self) -> io::Result<()> {
+        let file = self.writer()?;
+        file.flush()?;
+        file.get_ref().sync_all()?;
+        self.file = None;
+        fs::rename(&self.temporary, &self.path)?;
+        // The rename itself is safe on the disk once the folder is; a folder
+        // that cannot be synced still holds the new file.
+        if let Ok(folder) = File::open(folder_of(&self.path)) {
+            folder.sync_all().ok();
+        }
+        Ok(())
+    }
+}
+
+impl Write for AtomicFile {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.writer()?.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer()?.flush()
+    }
+}
+
+impl Sink for AtomicFile {
+    fn commit(mut self: Box<Self>) -> io::Result<()> {
+        self.finish()
+    }
+}
+
+impl Drop for AtomicFile {
+    /// What was not put in place goes; once it was, there is nothing
+    /// left at the temporary path.
+    fn drop(&mut self) {
+        self.file = None;
+        fs::remove_file(&self.temporary).ok();
+    }
+}
+
+/// Whether the file at `path` can be written (FR-47): opening it to write
+/// changes nothing in it.
+#[must_use]
+pub fn can_write(path: &Path) -> bool {
+    fs::OpenOptions::new().write(true).open(path).is_ok()
 }
 
 /// The folder `path` is in; the current one for a bare file name.
@@ -71,6 +155,86 @@ mod tests {
             .map(|entry| entry.map(|entry| entry.file_name()))
             .collect::<io::Result<_>>()?;
         assert_eq!(names, ["taken"]);
+        Ok(())
+    }
+
+    fn names_in(folder: &Path) -> io::Result<Vec<std::ffi::OsString>> {
+        let mut names = fs::read_dir(folder)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
+        names.sort();
+        Ok(names)
+    }
+
+    #[test]
+    fn nothing_shows_until_it_is_committed() -> io::Result<()> {
+        let folder = TempPath::new();
+        let path = folder.0.join("data.csv");
+        fs::create_dir_all(&folder.0)?;
+        fs::write(&path, b"old")?;
+        let mut file = AtomicFile::create(&path)?;
+        file.write_all(b"new ")?;
+        file.write_all(b"data")?;
+        file.flush()?;
+        assert_eq!(fs::read(&file.temporary)?, b"new data", "flushed");
+        assert_eq!(fs::read(&path)?, b"old");
+        Box::new(file).commit()?;
+        assert_eq!(fs::read(&path)?, b"new data");
+        assert_eq!(names_in(&folder.0)?, ["data.csv"]);
+        Ok(())
+    }
+
+    #[test]
+    fn dropped_uncommitted_it_leaves_the_file_as_it_was() -> io::Result<()> {
+        let folder = TempPath::new();
+        let path = folder.0.join("data.csv");
+        fs::create_dir_all(&folder.0)?;
+        fs::write(&path, b"old")?;
+        let mut file = AtomicFile::create(&path)?;
+        file.write_all(b"half")?;
+        drop(file);
+        assert_eq!(fs::read(&path)?, b"old");
+        assert_eq!(names_in(&folder.0)?, ["data.csv"]);
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_the_permissions_of_the_file_it_replaces() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = TempPath::new();
+        let path = folder.0.join("data.csv");
+        fs::create_dir_all(&folder.0)?;
+        fs::write(&path, b"old")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640))?;
+        write_atomically(&path, b"new")?;
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o640);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_commit_leaves_nothing_behind() -> io::Result<()> {
+        let folder = TempPath::new();
+        let path = folder.0.join("taken");
+        let mut file = AtomicFile::create(&path)?;
+        file.write_all(b"data")?;
+        fs::create_dir_all(path.join("inside"))?;
+        assert!(Box::new(file).commit().is_err());
+        assert_eq!(names_in(&folder.0)?, ["taken"]);
+        Ok(())
+    }
+
+    #[test]
+    fn tells_a_file_that_can_be_written() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = TempPath::new();
+        fs::create_dir_all(&folder.0)?;
+        let path = folder.0.join("data.csv");
+        assert!(!can_write(&path), "no such file");
+        fs::write(&path, b"data")?;
+        assert!(can_write(&path));
+        assert_eq!(fs::read(&path)?, b"data", "left as it was");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444))?;
+        assert!(!can_write(&path));
         Ok(())
     }
 

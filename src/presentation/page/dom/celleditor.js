@@ -117,7 +117,8 @@ export class CellEditor {
     const grid = this.grid;
     const cell = grid.active;
     const values = grid.values(cell.row);
-    if (!grid.doc || !values) {
+    // Not in a read-only file, nor while the file is being saved.
+    if (!grid.doc || !values || grid.doc.edits.lock !== "open") {
       return;
     }
     const before = values[cell.column] ?? "";

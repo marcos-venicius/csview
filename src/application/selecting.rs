@@ -7,13 +7,11 @@
 //! its position among the rows shown.
 
 use std::ops::RangeInclusive;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::sync::Arc;
 
 use super::finding::Shown;
 use super::ports::ByteSource;
-use super::scan::{Scan, Step};
+use super::scan::{Job, Scan, Step};
 use crate::domain::dialect::Dialect;
 use crate::domain::records::RecordReader;
 use crate::domain::tally::Tally;
@@ -80,68 +78,10 @@ pub struct SelectionProgress {
     pub complete: bool,
 }
 
-/// A background job over the rows selected, with its result once done.
-#[derive(Debug)]
-struct Job<T> {
-    shared: Arc<Shared<T>>,
-    worker: Option<JoinHandle<()>>,
-}
-
-#[derive(Debug)]
-struct Shared<T> {
-    scan: Scan,
-    result: Mutex<Option<T>>,
-    /// Whether `result` was put in place, even if taken since.
-    done: AtomicBool,
-}
-
-impl<T: Send + 'static> Job<T> {
-    fn start(dialect: Dialect, run: impl FnOnce(&Scan) -> T + Send + 'static) -> Self {
-        let shared = Arc::new(Shared {
-            scan: Scan::new(dialect.encoding.preamble_len()),
-            result: Mutex::new(None),
-            done: AtomicBool::new(false),
-        });
-        let worker = {
-            let shared = Arc::clone(&shared);
-            thread::spawn(move || {
-                let result = run(&shared.scan);
-                *shared.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
-                shared.done.store(true, Ordering::Release);
-            })
-        };
-        Self {
-            shared,
-            worker: Some(worker),
-        }
-    }
-
-    fn progress(&self) -> SelectionProgress {
-        SelectionProgress {
-            scanned: self.shared.scan.scanned(),
-            complete: self.shared.done.load(Ordering::Acquire),
-        }
-    }
-
-    fn with_result<R>(&self, read: impl FnOnce(&mut Option<T>) -> R) -> R {
-        read(
-            &mut self
-                .shared
-                .result
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        )
-    }
-}
-
-impl<T> Drop for Job<T> {
-    fn drop(&mut self) {
-        self.shared.scan.cancel();
-        if let Some(worker) = self.worker.take() {
-            // A panic in the worker has nothing left to report to.
-            worker.join().ok();
-        }
-    }
+/// How far `job` has got.
+fn progress<T: Send + 'static>(job: &Job<T>) -> SelectionProgress {
+    let (scanned, complete) = job.progress();
+    SelectionProgress { scanned, complete }
 }
 
 /// The count and the sum of the cells selected, worked out in the
@@ -184,7 +124,7 @@ impl Measuring {
     /// How far it has got.
     #[must_use]
     pub fn progress(&self) -> SelectionProgress {
-        self.0.progress()
+        progress(&self.0)
     }
 
     /// The count and the sum, once every row has been read.
@@ -219,7 +159,7 @@ impl Copying {
     /// How far it has got.
     #[must_use]
     pub fn progress(&self) -> SelectionProgress {
-        self.0.progress()
+        progress(&self.0)
     }
 
     /// The text and its rows, once written, which only the first call
@@ -324,6 +264,7 @@ fn walk(
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
     use std::time::{Duration, Instant};
 
     use super::*;

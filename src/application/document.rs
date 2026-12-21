@@ -11,13 +11,15 @@ use std::thread::{self, JoinHandle};
 use super::counting::{CountRequest, Counting};
 use super::filtering::Filtering;
 use super::finding::{Finding, Shown};
-use super::ports::ByteSource;
+use super::ports::{ByteSource, Sink};
+use super::saving::Saving;
 use super::scan::Overlay;
 use super::scan::{Scan, Step};
 use super::selecting::{Copying, Measuring, Numbers, Range};
 use super::sorting::Sorting;
 use crate::domain::detect::{Overrides, SAMPLE_LEN, detect, looks_binary};
 use crate::domain::dialect::Dialect;
+use crate::domain::edits::Edits;
 use crate::domain::filter::Matcher;
 use crate::domain::find::Finder;
 use crate::domain::index::{RowIndex, STRIDE};
@@ -248,6 +250,13 @@ impl Document {
             range,
             numbers,
         )
+    }
+
+    /// Starts saving the file with `edits`, as `target` says, into `sink`
+    /// (FR-48 to FR-50).
+    #[must_use]
+    pub fn save(&self, target: Dialect, edits: Arc<Edits>, sink: Box<dyn Sink>) -> Saving {
+        Saving::start(Arc::clone(&self.source), self.dialect, target, edits, sink)
     }
 
     /// Starts writing the cells of `range` in the rows `shown` as TSV.

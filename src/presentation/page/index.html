@@ -37,6 +37,13 @@
           <path d="M3 18l2.4-6.6A2 2 0 0 1 7.3 10H21l-2.6 7.2A2 2 0 0 1 16.5 18.6H4z" />
         </svg>
       </button>
+      <button id="save-button" class="icon" type="button" data-action="save" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 4h11l3 3v13H5z" />
+          <path d="M8 4v5h7V4" />
+          <path d="M8 20v-6h8v6" />
+        </svg>
+      </button>
       <button id="undo-button" class="icon" type="button" data-action="undo" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M9 14L4 9l5-5" />
@@ -274,6 +281,7 @@
     <footer id="status">
       <span id="status-text" data-i18n="status.no_file"></span>
       <span id="status-notice" class="warning"></span>
+      <span id="status-lock"></span>
       <span id="status-rows"></span>
       <span id="status-cell"></span>
       <span id="status-selection"></span>
@@ -419,6 +427,68 @@
             <button class="secondary" type="button" data-close data-i18n="unheld.refuse"></button>
             <button id="unheld-switch" class="secondary" type="button" data-i18n="unheld.switch"></button>
             <button id="unheld-keep" class="primary" type="button" data-i18n="unheld.keep"></button>
+          </span>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Asked after the file chooser of "Save as" (dom/saving.js, FR-19). -->
+    <div id="save-as" class="modal" hidden>
+      <div class="dialog narrow" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="save-as-title">
+        <header>
+          <!-- biome-ignore lint/a11y/useHeadingContent: app.js fills it from the translation files -->
+          <h2 id="save-as-title" data-i18n="saveas.title"></h2>
+        </header>
+        <div id="save-as-body" class="dialog-body">
+          <div class="file-options">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: its text comes from the translation files -->
+            <label class="option-row">
+              <span data-i18n="options.delimiter"></span>
+              <select class="option-field" id="save-as-delimiter">
+                <option value="comma" data-i18n="delimiter.comma"></option>
+                <option value="semicolon" data-i18n="delimiter.semicolon"></option>
+                <option value="tab" data-i18n="delimiter.tab"></option>
+                <option value="pipe" data-i18n="delimiter.pipe"></option>
+                <option value="other" data-i18n="options.other_option"></option>
+              </select>
+            </label>
+            <input class="option-field option-other" id="save-as-other" type="text" maxlength="1" spellcheck="false" data-i18n-label="options.other" data-i18n-placeholder="options.other" />
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: its text comes from the translation files -->
+            <label class="option-row">
+              <span data-i18n="options.encoding"></span>
+              <select class="option-field" id="save-as-encoding">
+                <option value="utf-8" data-i18n="encoding.utf-8"></option>
+                <option value="utf-8-bom" data-i18n="encoding.utf-8-bom"></option>
+                <option value="windows-1252" data-i18n="options.encoding.windows-1252"></option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <footer>
+          <span class="buttons">
+            <button class="secondary" type="button" data-close data-i18n="saveas.cancel"></button>
+            <button id="save-as-save" class="primary" type="button" data-i18n="saveas.save"></button>
+          </span>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Asked before closing files with unsaved changes (dom/saving.js, FR-12). -->
+    <div id="closing" class="modal" hidden>
+      <div class="dialog narrow" role="alertdialog" aria-modal="true" tabindex="-1" aria-labelledby="closing-title" aria-describedby="closing-text">
+        <header>
+          <!-- biome-ignore lint/a11y/useHeadingContent: app.js fills it from the translation files -->
+          <h2 id="closing-title" data-i18n="close.title"></h2>
+        </header>
+        <div class="copy-confirm-text">
+          <p id="closing-text"></p>
+          <ul id="closing-files"></ul>
+        </div>
+        <footer>
+          <span class="buttons">
+            <button id="closing-cancel" class="secondary" type="button" data-close data-i18n="close.cancel"></button>
+            <button id="closing-discard" class="secondary" type="button"></button>
+            <button id="closing-save" class="primary" type="button"></button>
           </span>
         </footer>
       </div>

@@ -70,6 +70,31 @@ pub struct Editing {
     pub undo: bool,
     /// Whether there is a change to redo.
     pub redo: bool,
+    /// Whether the cells can change now.
+    pub lock: Lock,
+}
+
+/// Whether a file's cells can change now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Lock {
+    /// They can.
+    #[default]
+    Open,
+    /// Not while the file is being saved (FR-50).
+    Saving,
+    /// Not ever: the file is read-only (FR-47).
+    ReadOnly,
+}
+
+impl Lock {
+    /// What the page calls it.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Saving => "saving",
+            Self::ReadOnly => "readonly",
+        }
+    }
 }
 
 /// The file as the grid, the status bar and the column menu need it:
@@ -138,6 +163,7 @@ pub fn document(description: &Description<'_>) -> Value {
             "modified": editing.modified,
             "undo": editing.undo,
             "redo": editing.redo,
+            "lock": editing.lock.name(),
         },
         "options": options,
         "raggedRows": progress.ragged_rows,
@@ -217,7 +243,7 @@ pub fn selection(
 
 /// How far a copy of the selection has got (FR-44).
 #[must_use]
-pub fn copying(progress: &SelectionProgress, total: usize) -> Value {
+pub fn job_progress(progress: &SelectionProgress, total: usize) -> Value {
     json!({ "percent": percent(progress.scanned, total, progress.complete) })
 }
 
@@ -375,7 +401,10 @@ mod tests {
                 "sorting": null,
                 "find": null,
                 "generation": 0,
-                "edits": { "revision": 0, "modified": false, "undo": false, "redo": false },
+                "edits": {
+                    "revision": 0, "modified": false, "undo": false, "redo": false,
+                    "lock": "open",
+                },
             })
         );
     }
@@ -389,12 +418,16 @@ mod tests {
                 modified: true,
                 undo: true,
                 redo: false,
+                lock: Lock::Open,
             },
             ..plain(&progress)
         });
         assert_eq!(
             value["edits"],
-            json!({ "revision": 7, "modified": true, "undo": true, "redo": false })
+            json!({
+                "revision": 7, "modified": true, "undo": true, "redo": false,
+                "lock": "open",
+            })
         );
         let value = document(&Description {
             editing: Editing {
@@ -402,13 +435,25 @@ mod tests {
                 modified: false,
                 undo: false,
                 redo: true,
+                lock: Lock::Saving,
             },
             ..plain(&progress)
         });
         assert_eq!(
             value["edits"],
-            json!({ "revision": 8, "modified": false, "undo": false, "redo": true })
+            json!({
+                "revision": 8, "modified": false, "undo": false, "redo": true,
+                "lock": "saving",
+            })
         );
+        let value = document(&Description {
+            editing: Editing {
+                lock: Lock::ReadOnly,
+                ..Editing::default()
+            },
+            ..plain(&progress)
+        });
+        assert_eq!(value["edits"]["lock"], "readonly");
     }
 
     #[test]

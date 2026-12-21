@@ -25,6 +25,20 @@ pub enum Scope {
     All,
 }
 
+impl Scope {
+    /// Whether closing this scope from the tab at `index` closes the one at
+    /// `at`.
+    const fn closes(self, index: usize, at: usize) -> bool {
+        match self {
+            Self::This => at == index,
+            Self::Others => at != index,
+            Self::Right => at > index,
+            Self::Left => at < index,
+            Self::All => true,
+        }
+    }
+}
+
 /// What a close did, which decides how much of the window is drawn again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Closed {
@@ -125,6 +139,30 @@ impl<T> Tabs<T> {
         self.list.iter()
     }
 
+    /// Every tab, in strip order, to change what they hold.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Tab<T>> {
+        self.list.iter_mut()
+    }
+
+    /// The tab with id `id`, to change what it holds.
+    pub fn by_id_mut(&mut self, id: u64) -> Option<&mut Tab<T>> {
+        self.list.iter_mut().find(|tab| tab.id == id)
+    }
+
+    /// The tabs that closing `scope` from the one at `index` would close.
+    pub fn closing(&self, index: usize, scope: Scope) -> impl Iterator<Item = &Tab<T>> {
+        let count = if index < self.list.len() {
+            self.list.len()
+        } else {
+            0
+        };
+        self.list[..count]
+            .iter()
+            .enumerate()
+            .filter(move |&(at, _)| scope.closes(index, at))
+            .map(|(_, tab)| tab)
+    }
+
     /// Where a file opens: the first tab whose content `holds` it, else the
     /// tab on screen when it is empty, else a new tab.
     pub fn opening(&self, holds: impl Fn(&T) -> bool) -> Opening {
@@ -180,13 +218,7 @@ impl<T> Tabs<T> {
         if index >= count {
             return Closed::Nothing;
         }
-        let gone = |at: usize| match scope {
-            Scope::This => at == index,
-            Scope::Others => at != index,
-            Scope::Right => at > index,
-            Scope::Left => at < index,
-            Scope::All => true,
-        };
+        let gone = |at: usize| scope.closes(index, at);
         let closing = (0..count).filter(|&at| gone(at)).count();
         if closing == 0 {
             return Closed::Nothing;
@@ -234,6 +266,42 @@ impl<T> Tabs<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn would_close(
+        tabs: &Tabs<&'static str>,
+        index: usize,
+        scope: Scope,
+    ) -> Vec<Option<&'static str>> {
+        tabs.closing(index, scope).map(|tab| tab.content).collect()
+    }
+
+    #[test]
+    fn says_which_tabs_a_close_would_close() {
+        let tabs = tabs(&[Some("a"), Some("b"), None, Some("d")], 0);
+        assert_eq!(would_close(&tabs, 1, Scope::This), [Some("b")]);
+        assert_eq!(
+            would_close(&tabs, 1, Scope::Others),
+            [Some("a"), None, Some("d")]
+        );
+        assert_eq!(would_close(&tabs, 1, Scope::Right), [None, Some("d")]);
+        assert_eq!(would_close(&tabs, 1, Scope::Left), [Some("a")]);
+        assert_eq!(would_close(&tabs, 1, Scope::All).len(), 4);
+        assert_eq!(would_close(&tabs, 4, Scope::All), [], "no tab there");
+    }
+
+    #[test]
+    fn finds_a_tab_by_its_id() {
+        let mut tabs = tabs(&[Some("a"), Some("b")], 0);
+        let id = tabs.iter().nth(1).map(Tab::id).expect("a tab");
+        let tab = tabs.by_id_mut(id).expect("found");
+        tab.content = Some("z");
+        assert_eq!(
+            tabs.iter().map(|tab| tab.content).collect::<Vec<_>>(),
+            [Some("a"), Some("z")]
+        );
+        assert!(tabs.by_id_mut(99).is_none());
+        assert_eq!(tabs.iter_mut().count(), 2);
+    }
 
     /// Tabs holding these names, `None` for an empty one, with `active` shown.
     fn tabs(names: &[Option<&'static str>], active: usize) -> Tabs<&'static str> {

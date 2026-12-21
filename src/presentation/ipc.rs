@@ -14,6 +14,7 @@ use crate::application::options::FileOptions;
 use crate::application::settings::{Language, Theme};
 use crate::application::tabs::Scope;
 use crate::application::zoom::ZoomChange;
+use crate::domain::dialect::Encoding;
 
 /// Where the user was in a tab's grid, so that coming back to the tab finds
 /// it as it was left (FR-11). The page reports it as it changes.
@@ -227,6 +228,27 @@ pub enum Message {
         /// The tab's id.
         tab: u64,
     },
+    /// Save tab `tab`'s file over itself (FR-48).
+    Save {
+        /// The tab's id.
+        tab: u64,
+    },
+    /// Ask where to save tab `tab`'s file, then save it there with
+    /// `delimiter` and `encoding` (FR-48, FR-19).
+    SaveAs {
+        /// The tab's id.
+        tab: u64,
+        /// The character between fields.
+        delimiter: char,
+        /// The text encoding.
+        encoding: SaveEncoding,
+    },
+    /// What the user chose when asked about closing files with unsaved
+    /// changes (FR-12).
+    CloseAnswer {
+        /// Save them, drop their changes, or leave them open.
+        choice: CloseChoice,
+    },
     /// Draw tab `tab`'s grid larger, smaller or at 100% (FR-57).
     Zoom {
         /// The tab's id.
@@ -240,6 +262,54 @@ pub enum Message {
 #[must_use]
 pub fn decode(body: &str) -> Option<Message> {
     serde_json::from_str(body).ok()
+}
+
+/// The encodings a file can be saved in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SaveEncoding {
+    /// UTF-8.
+    #[serde(rename = "utf-8")]
+    Utf8,
+    /// UTF-8 starting with a byte order mark.
+    #[serde(rename = "utf-8-bom")]
+    Utf8Bom,
+    /// Windows-1252 (Latin-1).
+    #[serde(rename = "windows-1252")]
+    Windows1252,
+}
+
+impl SaveEncoding {
+    /// How the page names `encoding`.
+    #[must_use]
+    pub const fn of(encoding: Encoding) -> Self {
+        match encoding {
+            Encoding::Utf8 { bom: false } => Self::Utf8,
+            Encoding::Utf8 { bom: true } => Self::Utf8Bom,
+            Encoding::Windows1252 => Self::Windows1252,
+        }
+    }
+
+    /// The encoding.
+    #[must_use]
+    pub const fn encoding(self) -> Encoding {
+        match self {
+            Self::Utf8 => Encoding::Utf8 { bom: false },
+            Self::Utf8Bom => Encoding::Utf8 { bom: true },
+            Self::Windows1252 => Encoding::Windows1252,
+        }
+    }
+}
+
+/// What to do with files that have unsaved changes when they are closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CloseChoice {
+    /// Save them, then close.
+    Save,
+    /// Close them, dropping the changes.
+    Discard,
+    /// Leave them open.
+    Cancel,
 }
 
 #[cfg(test)]
@@ -397,6 +467,65 @@ mod tests {
         assert_eq!(
             decode(r#"{"type":"redo","tab":3}"#),
             Some(Message::Redo { tab: 3 })
+        );
+    }
+
+    #[test]
+    fn decodes_saving() {
+        assert_eq!(
+            decode(r#"{"type":"save","tab":3}"#),
+            Some(Message::Save { tab: 3 })
+        );
+        assert_eq!(
+            decode(r#"{"type":"save-as","tab":3,"delimiter":";","encoding":"utf-8-bom"}"#),
+            Some(Message::SaveAs {
+                tab: 3,
+                delimiter: ';',
+                encoding: SaveEncoding::Utf8Bom,
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"save-as","tab":3,"delimiter":"\t","encoding":"windows-1252"}"#),
+            Some(Message::SaveAs {
+                tab: 3,
+                delimiter: '\t',
+                encoding: SaveEncoding::Windows1252,
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"save-as","tab":3,"delimiter":",","encoding":"utf-16"}"#),
+            None
+        );
+        for (name, choice) in [
+            ("save", CloseChoice::Save),
+            ("discard", CloseChoice::Discard),
+            ("cancel", CloseChoice::Cancel),
+        ] {
+            assert_eq!(
+                decode(&format!(r#"{{"type":"close-answer","choice":"{name}"}}"#)),
+                Some(Message::CloseAnswer { choice })
+            );
+        }
+    }
+
+    #[test]
+    fn names_the_encodings_to_save_in() {
+        assert_eq!(SaveEncoding::Utf8.encoding(), Encoding::Utf8 { bom: false });
+        assert_eq!(
+            SaveEncoding::Utf8Bom.encoding(),
+            Encoding::Utf8 { bom: true }
+        );
+        assert_eq!(SaveEncoding::Windows1252.encoding(), Encoding::Windows1252);
+        for each in [
+            SaveEncoding::Utf8,
+            SaveEncoding::Utf8Bom,
+            SaveEncoding::Windows1252,
+        ] {
+            assert_eq!(SaveEncoding::of(each.encoding()), each);
+        }
+        assert_eq!(
+            serde_json::to_value(SaveEncoding::Utf8Bom).expect("named"),
+            "utf-8-bom"
         );
     }
 

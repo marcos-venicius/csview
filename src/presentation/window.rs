@@ -27,24 +27,27 @@ use super::drop::{self, Dropped};
 use super::filters::{self, FilterRequest, Problem};
 use super::finds::FindRequest;
 use super::i18n::{self, Strings};
-use super::ipc::{self, Message, View};
+use super::ipc::{self, CloseChoice, Message, SaveEncoding, View};
 use super::protocol::{self, SCHEME};
 use super::selections::RangeRequest;
 use super::sheet::{self, Sheet, Waiting};
 use super::sorts::SortRequest;
-use super::view;
+use super::view::{self, Lock};
 use crate::application::document::{Document, OpenError};
 use crate::application::editing::Unheld;
 use crate::application::options::FileOptions;
 use crate::application::ports::Store;
 use crate::application::recent;
+use crate::application::saving::SaveError;
 use crate::application::settings::{Language, Settings, Theme};
 use crate::application::state::{Geometry, State};
-use crate::application::tabs::{Closed, Opening, Scope, Tabs};
+use crate::application::tabs::{Closed, Opening, Scope, Tab, Tabs};
 use crate::application::zoom::ZoomChange;
 use crate::domain::columns::column_titles;
 use crate::domain::detect::Overrides;
+use crate::domain::dialect::{Dialect, is_delimiter};
 use crate::domain::find::{Place, Step};
+use crate::infrastructure::atomic_file::{AtomicFile, can_write};
 use crate::infrastructure::mapped_file::MappedFile;
 
 /// What a window opens at when nothing is remembered, in logical pixels.
@@ -68,6 +71,8 @@ pub struct Launch {
     pub files: Vec<PathBuf>,
     /// The parts of the dialect given on the command line.
     pub overrides: Overrides,
+    /// Whether files open read-only (FR-04, `--readonly`).
+    pub readonly: bool,
     /// The settings, as read at start.
     pub settings: Settings,
     /// The system's language, which the interface follows until the user
@@ -103,6 +108,8 @@ enum UserEvent {
     Dropped(Vec<PathBuf>),
     /// Another program took the clipboard over from cells copied here.
     ClipboardReleased,
+    /// Close the window: the user answered about its unsaved changes.
+    Quit,
 }
 
 /// Opens the window and runs until it is closed.
@@ -137,6 +144,9 @@ pub fn run(launch: Launch) -> Result<(), String> {
         lingering: false,
         strings,
         command_line: FileOptions::from_overrides(launch.overrides),
+        readonly: launch.readonly,
+        saves: Vec::new(),
+        closing: None,
         pending: launch.files,
         tabs: Tabs::new(),
         waiting: Waiting::default(),
@@ -161,7 +171,7 @@ pub fn run(launch: Launch) -> Result<(), String> {
                 ..
             } => {
                 app.remember_window();
-                if app.close() {
+                if !app.ask_close(None, true) && app.close() {
                     *control_flow = ControlFlow::Exit;
                 }
             }
@@ -178,6 +188,10 @@ pub fn run(launch: Launch) -> Result<(), String> {
                 app.script(&format!("window.csview.dragging({over})"));
             }
             Event::UserEvent(UserEvent::Dropped(paths)) => app.dropped(&paths),
+            // The files the window was closing over are saved or dropped.
+            Event::UserEvent(UserEvent::Quit) if app.close() => {
+                *control_flow = ControlFlow::Exit;
+            }
             _ => {}
         }
         if *control_flow != ControlFlow::Exit {
@@ -204,6 +218,13 @@ struct App {
     strings: Strings,
     /// How the command line said to read files.
     command_line: FileOptions,
+    /// Whether files open read-only (FR-04).
+    readonly: bool,
+    /// The saves going on: the tab's id, where its file is being written,
+    /// and how, to read it again from there once saved.
+    saves: Vec<(u64, PathBuf, Dialect)>,
+    /// Tabs to close once their changes are saved or dropped (FR-12).
+    closing: Option<Closing>,
     /// The files to open once the page is ready.
     pending: Vec<PathBuf>,
     /// The open files, a tab each.
@@ -249,6 +270,13 @@ impl App {
                 unheld,
             } => self.edit(tab, row, column, &text, unheld),
             Message::Clear { tab, range } => self.clear(tab, range),
+            Message::Save { tab } => self.save(tab),
+            Message::SaveAs {
+                tab,
+                delimiter,
+                encoding,
+            } => self.save_as(tab, delimiter, encoding),
+            Message::CloseAnswer { choice } => self.close_answer(choice),
             Message::Undo { tab } => self.undo(tab, false),
             Message::Redo { tab } => self.undo(tab, true),
             Message::Filter { tab, filters } => self.filter(tab, filters),
@@ -517,9 +545,353 @@ impl App {
         let options = chosen.or(self.command_line).or(self.settings.files);
         let document = Document::open(Arc::new(file), &options.overrides())
             .map_err(|OpenError::Binary| self.strings.fill("status.binary", &[("file", &name)]))?;
-        let mut sheet = Sheet::new(path, document, chosen);
+        let mut sheet = self.sheet_for(path, document, chosen);
         sheet.zoom = recent::zoom(&self.state.load().recent, sheet.path());
         Ok(sheet)
+    }
+
+    /// Reads the file at `path` again, just saved as `dialect` says.
+    fn reread(
+        &self,
+        path: PathBuf,
+        dialect: Dialect,
+        options: FileOptions,
+    ) -> Result<Sheet, String> {
+        let failed = |reason: String| {
+            self.strings.fill(
+                "status.open_failed",
+                &[("file", &file_name(&path)), ("reason", &reason)],
+            )
+        };
+        let file = MappedFile::open(&path).map_err(|error| failed(error.to_string()))?;
+        let overrides = Overrides {
+            delimiter: Some(dialect.delimiter),
+            encoding: Some(dialect.encoding),
+            has_header: Some(dialect.has_header),
+        };
+        let document = Document::open(Arc::new(file), &overrides)
+            .map_err(|OpenError::Binary| failed(String::new()))?;
+        Ok(self.sheet_for(path, document, options))
+    }
+
+    /// A tab's sheet for `document`, read from `path`: read-only when the
+    /// command line says so or the file cannot be written (FR-47).
+    fn sheet_for(&self, path: PathBuf, document: Document, options: FileOptions) -> Sheet {
+        let readonly = self.readonly || !can_write(&path);
+        let mut sheet = Sheet::new(path, document, options);
+        sheet.readonly = readonly;
+        sheet
+    }
+
+    /// Saves tab `tab`'s file over itself (FR-48), when it has changes and
+    /// can be written.
+    fn save(&mut self, tab: u64) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        if !sheet.is_modified() || sheet.lock() != Lock::Open {
+            return;
+        }
+        let path = sheet.path().to_owned();
+        let dialect = sheet.save_dialect();
+        self.start_save(tab, path, dialect);
+    }
+
+    /// Asks where to save tab `tab`'s file, then saves it there with
+    /// `delimiter` and `encoding`, as the user chose (FR-19).
+    fn save_as(&mut self, tab: u64, delimiter: char, encoding: SaveEncoding) {
+        let Ok(delimiter) = u8::try_from(delimiter) else {
+            return;
+        };
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        if sheet.is_saving() || !is_delimiter(delimiter) {
+            return;
+        }
+        let current = sheet.path().to_owned();
+        let dialect = Dialect {
+            delimiter,
+            encoding: encoding.encoding(),
+            has_header: sheet.document.dialect().has_header,
+        };
+        let Some(path) = pick_save_file(&self.window, &self.strings, &current) else {
+            return;
+        };
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let elsewhere = self.tabs.iter().any(|other| {
+            other.id() != tab
+                && other
+                    .content
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.holds(&path))
+        });
+        if elsewhere {
+            let message = self
+                .strings
+                .fill("save.open_elsewhere", &[("file", &file_name(&path))]);
+            self.call("failed", &message);
+            return;
+        }
+        self.start_save(tab, path, dialect);
+    }
+
+    /// Starts writing tab `tab`'s file to `path` as `dialect` says, and says
+    /// whether it did.
+    fn start_save(&mut self, tab: u64, path: PathBuf, dialect: Dialect) -> bool {
+        let sink = match AtomicFile::create(&path) {
+            Ok(sink) => sink,
+            Err(error) => {
+                self.save_failed(&path, &error.to_string());
+                return false;
+            }
+        };
+        let Some(sheet) = self
+            .tabs
+            .by_id_mut(tab)
+            .and_then(|tab| tab.content.as_mut())
+        else {
+            return false;
+        };
+        if !sheet.save(dialect, Box::new(sink)) {
+            return false;
+        }
+        self.saves.retain(|(id, ..)| *id != tab);
+        self.saves.push((tab, path, dialect));
+        self.tick();
+        true
+    }
+
+    /// Deals with the saves that ended since the last look, in any tab.
+    fn check_saves(&mut self) {
+        let ended: Vec<(u64, Result<(), SaveError>)> = self
+            .tabs
+            .iter_mut()
+            .filter_map(|tab| {
+                let id = tab.id();
+                let result = tab.content.as_mut()?.take_saved()?;
+                Some((id, result))
+            })
+            .collect();
+        for (tab, result) in ended {
+            self.saved(tab, result);
+        }
+    }
+
+    /// Tab `tab`'s save ended with `result`. Saved, the file is read again
+    /// from where it went, keeping what the user set; otherwise the status
+    /// bar says why, and the changes stay.
+    fn saved(&mut self, tab: u64, result: Result<(), SaveError>) {
+        let Some(at) = self.saves.iter().position(|(id, ..)| *id == tab) else {
+            return;
+        };
+        let (_, path, dialect) = self.saves.remove(at);
+        match result {
+            Ok(()) => self.read_saved(tab, &path, dialect),
+            Err(SaveError::Cancelled) => {}
+            Err(SaveError::Unheld { missing, .. }) => {
+                let message = self.strings.fill(
+                    "save.unheld",
+                    &[
+                        ("file", &file_name(&path)),
+                        ("encoding", view::encoding_name(dialect.encoding)),
+                        ("characters", &missing.iter().collect::<String>()),
+                    ],
+                );
+                self.closing = None;
+                self.call("failed", &message);
+            }
+            Err(SaveError::Io(reason)) => self.save_failed(&path, &reason),
+        }
+    }
+
+    /// Tab `tab`'s file was just saved to `path` as `dialect` says. Saved
+    /// over itself, it is read again from there, keeping what the user set,
+    /// and closing goes on if it waited for it. Saved elsewhere ("Save as"),
+    /// the new file opens in a new tab, and the tab reads its own file again
+    /// from the disk, as it is there, without the changes.
+    fn read_saved(&mut self, tab: u64, path: &Path, dialect: Dialect) {
+        let Some(old) = self.tabs.by_id_mut(tab).and_then(|tab| tab.content.take()) else {
+            return;
+        };
+        if !old.holds(path) {
+            self.opened_saved(tab, old, path, dialect);
+            return;
+        }
+        let read = self.reread(path.to_owned(), dialect, old.options());
+        self.put_back(tab, old, read);
+        if self.tabs.active().id() == tab {
+            self.show();
+            self.script(&format!(
+                "window.csview.saved({tab}, {})",
+                json!(file_name(path))
+            ));
+        } else {
+            self.draw_strip();
+        }
+        self.go_on_closing(tab);
+    }
+
+    /// Tab `tab`, which held `old`, saved its file as another one, at
+    /// `path`: that opens in a new tab, shown, and `old` is read again from
+    /// its own file.
+    fn opened_saved(&mut self, tab: u64, old: Sheet, path: &Path, dialect: Dialect) {
+        // It may be another delimiter and encoding: only the choice of
+        // header carries.
+        let options = FileOptions {
+            header: old.options().header,
+            ..FileOptions::default()
+        };
+        let saved = self.reread(path.to_owned(), dialect, options);
+        let original = self.reread(old.path().to_owned(), old.document.dialect(), old.options());
+        self.put_back(tab, old, original);
+        match saved {
+            Ok(sheet) => {
+                self.tabs.add(Some(sheet));
+                self.remember_recent(path);
+                let id = self.tabs.active().id();
+                self.show();
+                self.script(&format!(
+                    "window.csview.saved({id}, {})",
+                    json!(file_name(path))
+                ));
+            }
+            Err(message) => {
+                self.draw_strip();
+                self.call("failed", &message);
+            }
+        }
+    }
+
+    /// Puts in tab `tab` its file as `read` again, keeping what the user set
+    /// in `old`; when it could not be read, `old` stays, changes and all,
+    /// and the status bar says why.
+    fn put_back(&mut self, tab: u64, old: Sheet, read: Result<Sheet, String>) {
+        let content = match read {
+            Ok(mut sheet) => {
+                sheet.carry_over(old);
+                sheet
+            }
+            Err(message) => {
+                self.call("failed", &message);
+                old
+            }
+        };
+        if let Some(tab) = self.tabs.by_id_mut(tab) {
+            tab.content = Some(content);
+        }
+    }
+
+    /// The status bar says why the file at `path` was not saved; closing
+    /// over it stops.
+    fn save_failed(&mut self, path: &Path, reason: &str) {
+        let message = self.strings.fill(
+            "save.failed",
+            &[("file", &file_name(path)), ("reason", reason)],
+        );
+        self.closing = None;
+        self.call("failed", &message);
+    }
+
+    /// Asks the page what to do with the files that closing would drop
+    /// changes of, `tabs` or every tab, and the window with them when
+    /// `window`. Says whether it asked: when it did not, nothing is lost.
+    fn ask_close(&mut self, tabs: Option<Vec<u64>>, window: bool) -> bool {
+        let tabs = tabs.unwrap_or_else(|| self.tabs.iter().map(Tab::id).collect());
+        let names: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|tab| tabs.contains(&tab.id()))
+            .filter_map(|tab| tab.content.as_ref())
+            .filter(|sheet| sheet.is_modified())
+            .map(Sheet::name)
+            .collect();
+        if names.is_empty() {
+            return false;
+        }
+        self.closing = Some(Closing {
+            tabs,
+            window,
+            waiting: Vec::new(),
+        });
+        let asked = json!({ "files": names, "window": window });
+        self.script(&format!("window.csview.closeAsk({asked})"));
+        true
+    }
+
+    /// Does what the user chose for the files with changes being closed.
+    fn close_answer(&mut self, choice: CloseChoice) {
+        let Some(mut closing) = self.closing.take() else {
+            return;
+        };
+        match choice {
+            CloseChoice::Cancel => {}
+            CloseChoice::Discard => self.finish_close(closing),
+            CloseChoice::Save => {
+                let modified: Vec<(u64, PathBuf, Dialect, bool)> = self
+                    .tabs
+                    .iter()
+                    .filter(|tab| closing.tabs.contains(&tab.id()))
+                    .filter_map(|tab| {
+                        let sheet = tab.content.as_ref()?;
+                        sheet.is_modified().then(|| {
+                            (
+                                tab.id(),
+                                sheet.path().to_owned(),
+                                sheet.save_dialect(),
+                                sheet.is_saving(),
+                            )
+                        })
+                    })
+                    .collect();
+                closing.waiting = modified.iter().map(|(id, ..)| *id).collect();
+                self.closing = Some(closing);
+                for (tab, path, dialect, saving) in modified {
+                    if !saving && !self.start_save(tab, path, dialect) {
+                        return;
+                    }
+                }
+                self.go_on_closing(u64::MAX);
+            }
+        }
+    }
+
+    /// Tab `tab` was saved: once every file closing waited for is, the
+    /// tabs close, and the window if it was closing.
+    fn go_on_closing(&mut self, tab: u64) {
+        let Some(closing) = &mut self.closing else {
+            return;
+        };
+        closing.waiting.retain(|id| *id != tab);
+        if closing.waiting.is_empty()
+            && let Some(closing) = self.closing.take()
+        {
+            self.finish_close(closing);
+        }
+    }
+
+    /// Closes the tabs `closing` names, or the window.
+    fn finish_close(&mut self, closing: Closing) {
+        if closing.window {
+            self.proxy.send_event(UserEvent::Quit).ok();
+            return;
+        }
+        let (mut shown, mut behind) = (false, false);
+        for id in closing.tabs {
+            let Some(index) = self.tabs.iter().position(|tab| tab.id() == id) else {
+                continue;
+            };
+            match self.tabs.close(index, Scope::This) {
+                Closed::Shown => shown = true,
+                Closed::Behind => behind = true,
+                Closed::Nothing => {}
+            }
+        }
+        if shown {
+            self.show();
+        } else if behind {
+            self.draw_strip();
+        }
     }
 
     /// Draws tab `tab`'s grid larger, smaller or at 100%, and remembers that
@@ -595,6 +967,10 @@ impl App {
 
     /// Closes the tabs `scope` names, counted from the one at `index`.
     fn close_tabs(&mut self, index: usize, scope: Scope) {
+        let ids: Vec<u64> = self.tabs.closing(index, scope).map(Tab::id).collect();
+        if self.ask_close(Some(ids), false) {
+            return;
+        }
         match self.tabs.close(index, scope) {
             Closed::Nothing => {}
             Closed::Behind => self.draw_strip(),
@@ -654,6 +1030,10 @@ impl App {
         !self.waiting.is_empty()
             || self
                 .tabs
+                .iter()
+                .any(|tab| tab.content.as_ref().is_some_and(Sheet::is_saving))
+            || self
+                .tabs
                 .active()
                 .content
                 .as_ref()
@@ -663,6 +1043,7 @@ impl App {
     /// Tells the page how indexing is going, when that changed, and serves
     /// the rows indexing has now reached.
     fn tick(&mut self) {
+        self.check_saves();
         let tab = self.tabs.active_mut();
         let id = tab.id();
         let Some(sheet) = &mut tab.content else {
@@ -673,6 +1054,7 @@ impl App {
         let selection = sheet.update_selection();
         let copied = sheet.take_copied();
         let copying = sheet.update_copy();
+        let saving = sheet.update_save();
         if let Some(description) = description {
             self.script(&format!("window.csview.document({id}, {description})"));
         }
@@ -681,6 +1063,9 @@ impl App {
         }
         if let Some(selection) = selection {
             self.script(&format!("window.csview.measured({id}, {selection})"));
+        }
+        if let Some(saving) = saving {
+            self.script(&format!("window.csview.saving({id}, {saving})"));
         }
         if let Some(copying) = copying {
             self.script(&format!("window.csview.copying({id}, {copying})"));
@@ -1059,6 +1444,52 @@ fn restorable_size(window: &Window) -> (f64, f64) {
 
     let (width, height) = window.gtk_window().size();
     (f64::from(width), f64::from(height))
+}
+
+/// Tabs being closed once their changes are saved or dropped (FR-12).
+#[derive(Debug)]
+struct Closing {
+    /// The tabs to close, by id.
+    tabs: Vec<u64>,
+    /// Whether the window closes with them.
+    window: bool,
+    /// The tabs whose save is still to end before they close.
+    waiting: Vec<u64>,
+}
+
+/// The name of the file at `path`, as the status bar says it.
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// Asks the desktop where to save a file, starting at `current`. Blocking,
+/// as [`pick_file`] is. `None` when the user cancels.
+fn pick_save_file(window: &Window, strings: &Strings, current: &Path) -> Option<PathBuf> {
+    use gtk::prelude::{FileChooserExt, FileExt, NativeDialogExt};
+    use tao::platform::unix::WindowExtUnix;
+
+    let dialog = gtk::FileChooserNative::builder()
+        .title(strings.text("dialog.save_title"))
+        .action(gtk::FileChooserAction::Save)
+        .accept_label(strings.text("dialog.save"))
+        .cancel_label(strings.text("dialog.cancel"))
+        .modal(true)
+        .build();
+    dialog.set_transient_for(Some(window.gtk_window()));
+    dialog.set_do_overwrite_confirmation(true);
+    if let Some(folder) = current.parent() {
+        dialog.set_current_folder(folder);
+    }
+    dialog.set_current_name(&file_name(current));
+    let picked = match dialog.run() {
+        gtk::ResponseType::Accept => dialog.file().and_then(|file| file.path()),
+        _ => None,
+    };
+    dialog.destroy();
+    picked
 }
 
 /// Asks the desktop for a file: the portal's chooser where there is one.
