@@ -11,6 +11,7 @@ use super::sorts::SortRequest;
 use crate::application::counting::CountProgress;
 use crate::application::document::{ColumnProfile, Progress};
 use crate::application::filtering::FilterProgress;
+use crate::application::finding::FindProgress;
 use crate::application::options::FileOptions;
 use crate::application::recent::Recent;
 use crate::application::settings::{Language, Settings};
@@ -43,6 +44,9 @@ pub struct Description<'a> {
     pub sort: &'a [SortRequest],
     /// How far the sort has got, while one is going on.
     pub sorting: Option<&'a SortProgress>,
+    /// How far the search has got, and how many cells match once it is
+    /// done, while there is one.
+    pub find: Option<(&'a FindProgress, u64)>,
     /// How the user chose to read the file.
     pub options: FileOptions,
     /// Which change of filter this is.
@@ -72,6 +76,7 @@ pub fn document(description: &Description<'_>) -> Value {
         filters,
         sort,
         sorting,
+        find,
         options,
         generation,
     } = *description;
@@ -116,6 +121,11 @@ pub fn document(description: &Description<'_>) -> Value {
         })),
         "filters": filters,
         "sort": sort,
+        "find": find.map(|(find, total)| json!({
+            "percent": percent(find.scanned, progress.bytes_total, find.complete),
+            "complete": find.complete,
+            "total": total,
+        })),
         "sorting": sorting.map(|sorting| json!({
             "percent": percent(sorting.scanned, progress.bytes_total, sorting.complete),
         })),
@@ -261,6 +271,7 @@ mod tests {
             filters: &[],
             sort: &[],
             sorting: None,
+            find: None,
             options: FileOptions::default(),
             generation: 0,
         }
@@ -306,6 +317,7 @@ mod tests {
                 "filters": [],
                 "sort": [],
                 "sorting": null,
+                "find": null,
                 "generation": 0,
             })
         );
@@ -527,6 +539,35 @@ mod tests {
             json!([{ "column": 2, "direction": "descending" }])
         );
         assert_eq!(value["sorting"], json!({ "percent": 40 }));
+    }
+
+    #[test]
+    fn describes_the_search() {
+        let progress = progress(1000, true);
+        let running = FindProgress {
+            scanned: 250,
+            complete: false,
+        };
+        let value = document(&Description {
+            find: Some((&running, 0)),
+            ..plain(&progress)
+        });
+        assert_eq!(
+            value["find"],
+            json!({ "percent": 25, "complete": false, "total": 0 })
+        );
+        let done = FindProgress {
+            scanned: 1000,
+            complete: true,
+        };
+        let value = document(&Description {
+            find: Some((&done, 12)),
+            ..plain(&progress)
+        });
+        assert_eq!(
+            value["find"],
+            json!({ "percent": 100, "complete": true, "total": 12 })
+        );
     }
 
     #[test]

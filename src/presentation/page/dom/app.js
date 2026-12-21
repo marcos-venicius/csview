@@ -8,6 +8,8 @@ import { matches, tooltip } from "../lib/keys.js";
 import { cycle } from "../lib/tabs.js";
 import { ColumnMenu } from "./columnmenu.js";
 import { FileOptionsPanel } from "./fileoptions.js";
+import { FindBar } from "./findbar.js";
+import { GoToRow } from "./gotorow.js";
 import { Grid } from "./grid.js";
 import { HelpScreen } from "./help.js";
 import { RecentList } from "./recent.js";
@@ -35,6 +37,8 @@ const recent = new RecentList(t, send);
 const menu = new ColumnMenu(t, (value) => grid.count(value), send);
 const fileOptions = new FileOptionsPanel(send);
 const sortBar = new SortBar(t, send);
+const findBar = new FindBar(t, grid, send);
+const goTo = new GoToRow(t, grid, send);
 help.draw(t, shortcutList);
 grid.openMenu = (column, header) => {
   settings.hide();
@@ -53,6 +57,19 @@ const actions = {
   next_tab: () => strip.select(cycle(strip.active, strip.list.length, 1)),
   previous_tab: () => strip.select(cycle(strip.active, strip.list.length, -1)),
   column_menu: () => grid.openActiveMenu(),
+  find: () => {
+    if (grid.doc) {
+      menu.hide();
+      goTo.hide();
+      findBar.show(shown);
+    }
+  },
+  go_to_row: () => {
+    if (grid.doc) {
+      menu.hide();
+      goTo.openFor(shown, grid.doc);
+    }
+  },
   clear_filters: () => {
     if (grid.doc?.filters.length) {
       send({ type: "filter", tab: shown, filters: [] });
@@ -93,6 +110,7 @@ function showStart() {
   document.getElementById("status-text").textContent = t("status.no_file");
   document.getElementById("clear-filters").disabled = true;
   document.getElementById("file-options-button").disabled = true;
+  document.getElementById("find-button").disabled = true;
   sortBar.draw(0, null);
 }
 
@@ -134,7 +152,8 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("keydown", (event) => {
   for (const [action, run] of Object.entries(actions)) {
-    if ((settings.open || help.open || menu.open || fileOptions.open) && !overModal.has(action)) {
+    const modal = settings.open || help.open || menu.open || fileOptions.open || goTo.open;
+    if (modal && !overModal.has(action)) {
       continue;
     }
     if ((shortcuts[action] ?? []).some((combo) => matches(event, combo))) {
@@ -158,6 +177,9 @@ window.csview = {
   show(tab) {
     menu.hide();
     fileOptions.hide();
+    goTo.hide();
+    // The search was in the tab left: it stops there.
+    findBar.hide();
     shown = tab.id;
     grid.reset(tab.id, tab.view);
     if (tab.file) {
@@ -172,7 +194,9 @@ window.csview = {
       grid.setDocument(doc);
       document.getElementById("clear-filters").disabled = doc.filters.length === 0;
       document.getElementById("file-options-button").disabled = false;
+      document.getElementById("find-button").disabled = false;
       sortBar.draw(tab, doc);
+      findBar.update(tab, doc);
     }
   },
   /** The count of a column's values, for its menu (presentation/view.rs). */
@@ -180,10 +204,22 @@ window.csview = {
     menu.setCounts(tab, counts);
   },
   /** Rows the grid of tab `tab` asked for. */
-  rows(tab, first, rows, numbers, generation) {
+  rows(tab, first, rows, numbers, generation, found) {
     if (tab === shown) {
-      grid.setRows(first, rows, numbers, generation);
+      grid.setRows(first, rows, numbers, generation, found);
     }
+  },
+  /** Where a step of the search went (presentation/window.rs, `find_step`). */
+  found(tab, found) {
+    findBar.found(tab, found);
+  },
+  /** The search's text cannot be looked for: why. */
+  findFailed(reason) {
+    findBar.failed(reason);
+  },
+  /** Where the row asked for is shown (presentation/window.rs, `go_to_row`). */
+  wentTo(tab, row, place) {
+    goTo.wentTo(tab, row, place);
   },
   /** Something failed: say so in the status bar, until the next file. */
   failed(message) {
@@ -209,6 +245,7 @@ window.csview = {
   language(tag, texts) {
     menu.hide();
     fileOptions.hide();
+    goTo.hide();
     current = translator(texts);
     document.documentElement.lang = tag;
     grid.count = numberFormat(tag);
@@ -216,6 +253,7 @@ window.csview = {
     strip.render();
     help.draw(t, shortcutList);
     recent.draw();
+    findBar.render();
     if (document.getElementById("grid").hidden) {
       showStart();
     } else {

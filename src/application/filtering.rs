@@ -84,6 +84,13 @@ impl Filtering {
         (complete || rows.count() >= first + count).then(|| rows.runs(first, count))
     }
 
+    /// The first row that passes and is `row` or comes after it, among
+    /// those found so far: (position among those that pass, row).
+    #[must_use]
+    pub fn at_or_after(&self, row: usize) -> Option<(usize, usize)> {
+        self.rows().at_or_after(row)
+    }
+
     fn rows(&self) -> RwLockReadGuard<'_, RowSet> {
         self.shared
             .rows
@@ -177,6 +184,23 @@ mod tests {
         );
         assert_eq!(found(&shared), [(0, 1), (2, 2)]);
         assert!(shared.scan.is_complete());
+    }
+
+    #[test]
+    fn the_first_row_kept_at_or_after_one() {
+        let text = "name\nAna\nBob\nAnabel\n";
+        let filtering = Filtering::start(
+            Arc::new(text.as_bytes().to_vec()),
+            dialect(true),
+            containing(0, "ana"),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !filtering.progress().complete {
+            assert!(Instant::now() < deadline, "the filter never finished");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(filtering.at_or_after(1), Some((1, 2)));
+        assert_eq!(filtering.at_or_after(3), None);
     }
 
     #[test]

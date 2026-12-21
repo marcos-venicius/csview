@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::choices::TypeChoice;
 use super::filters::FilterRequest;
+use super::finds::{FindRequest, StepRequest};
 use super::sorts::SortRequest;
 use crate::application::options::FileOptions;
 use crate::application::settings::{Language, Theme};
@@ -79,6 +80,33 @@ pub enum Message {
         tab: u64,
         /// The filters.
         filters: Vec<FilterRequest>,
+    },
+    /// Look for `query` in the rows tab `tab` shows, or stop looking with
+    /// none.
+    Find {
+        /// The tab's id.
+        tab: u64,
+        /// What to look for.
+        query: Option<FindRequest>,
+    },
+    /// Go from the cell at `position` (among the rows shown) and `column`
+    /// of tab `tab` to a match, as `step` says.
+    FindStep {
+        /// The tab's id.
+        tab: u64,
+        /// The row's place among the rows shown.
+        position: usize,
+        /// The column.
+        column: usize,
+        /// Which way.
+        step: StepRequest,
+    },
+    /// Go to row `row` of the file (from 0) in tab `tab`.
+    GoToRow {
+        /// The tab's id.
+        tab: u64,
+        /// The row.
+        row: usize,
     },
     /// Sort the rows of tab `tab` by `sort`, in priority order; none puts
     /// them back in the file's order.
@@ -206,6 +234,44 @@ mod tests {
             })
         );
         assert_eq!(decode(r#"{"type":"filter","tab":2}"#), None);
+    }
+
+    #[test]
+    fn decodes_finding() {
+        use super::super::finds::StepRequest;
+        assert_eq!(
+            decode(
+                r#"{"type":"find","tab":1,"query":{"text":"a","regex":false,"sensitive":true}}"#
+            ),
+            Some(Message::Find {
+                tab: 1,
+                query: Some(FindRequest {
+                    text: "a".to_owned(),
+                    regex: false,
+                    sensitive: true
+                })
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"find","tab":1,"query":null}"#),
+            Some(Message::Find {
+                tab: 1,
+                query: None
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"find-step","tab":1,"position":5,"column":2,"step":"previous"}"#),
+            Some(Message::FindStep {
+                tab: 1,
+                position: 5,
+                column: 2,
+                step: StepRequest::Previous
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"go-to-row","tab":1,"row":41}"#),
+            Some(Message::GoToRow { tab: 1, row: 41 })
+        );
     }
 
     #[test]

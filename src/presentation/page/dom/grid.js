@@ -144,14 +144,14 @@ export class Grid {
 
   /**
    * Rows arrived from Rust, with their numbers in the file when a filter
-   * leaves rows out, for the filter `generation` names. The first block also
-   * sets column widths.
+   * leaves rows out, for the filter `generation` names, and the columns of
+   * each that match a search. The first block also sets column widths.
    */
-  setRows(first, rows, numbers, generation) {
+  setRows(first, rows, numbers, generation, found = null) {
     if (generation !== this.generation) {
       return;
     }
-    this.cache.store(first, rows, numbers);
+    this.cache.store(first, rows, numbers, found);
     if (first === 0 && !this.measured && this.doc) {
       this.measured = true;
       this.widths = this.doc.columns.map((column, index) =>
@@ -231,6 +231,9 @@ export class Grid {
           }
           if (index === this.active.row && column === this.active.column) {
             cell.classList.add("active");
+          }
+          if (this.cache.found(index, column)) {
+            cell.classList.add("found");
           }
           return cell;
         }),
@@ -329,6 +332,17 @@ export class Grid {
     $("status-ragged").textContent = texts.ragged;
     $("status-delimiter").textContent = texts.delimiter;
     $("status-encoding").textContent = texts.encoding;
+  }
+
+  /** Asks for the rows on screen again, such as for a new search's matches. */
+  refresh() {
+    this.cache = new RowCache();
+    this.schedule();
+  }
+
+  /** Gives the grid the keyboard. */
+  focus() {
+    $("body").focus();
   }
 
   /** Moves the active cell and scrolls it on screen. */

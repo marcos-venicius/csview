@@ -8,17 +8,20 @@ use serde_json::{Value, json};
 
 use super::choices::{self, TypeChoice};
 use super::filters::{self, FilterRequest, Problem};
+use super::finds::FindRequest;
 use super::ipc::View;
 use super::sorts::{self, SortRequest};
 use super::view::{self, Description};
 use crate::application::counting::{CountProgress, CountRequest, Counting};
 use crate::application::document::{ColumnProfile, Document, Progress};
 use crate::application::filtering::{FilterProgress, Filtering};
+use crate::application::finding::{FindProgress, Finding, Shown};
 use crate::application::options::FileOptions;
 use crate::application::settings::Language;
 use crate::application::sorting::{SortProgress, Sorting};
 use crate::application::tabs::Tabs;
 use crate::domain::filter::Matcher;
+use crate::domain::find::{Finder, Found, Hits, Place, Step};
 use crate::domain::types::ColumnType;
 
 /// The most row requests kept waiting for indexing. The grid only asks for
@@ -52,6 +55,12 @@ pub struct Sheet {
     /// Whether a sort waits for the column scan, which tells how each
     /// column compares.
     sort_waits: bool,
+    /// What is looked for, while there is a search.
+    finder: Option<Finder>,
+    /// The search over the rows shown.
+    finding: Option<Finding>,
+    /// Which order of the rows the search is over.
+    find_generation: u64,
     /// The interface's language when the filter or the sort last changed,
     /// for the ambiguous formats of a sort that starts later.
     language: Language,
@@ -76,6 +85,7 @@ struct Sent {
     progress: Progress,
     filter: Option<FilterProgress>,
     sorting: Option<SortProgress>,
+    find: Option<FindProgress>,
     generation: u64,
     revision: u64,
 }
@@ -88,6 +98,9 @@ pub struct Rows {
     pub cells: Vec<Vec<String>>,
     /// Each row's number, when they are not simply the positions asked for.
     pub numbers: Option<Vec<usize>>,
+    /// The columns of each row whose cells hold what is looked for, while
+    /// there is a search.
+    pub found: Option<Vec<Vec<usize>>>,
 }
 
 impl Sheet {
@@ -107,6 +120,9 @@ impl Sheet {
             sorted: None,
             sorting: None,
             sort_waits: false,
+            finder: None,
+            finding: None,
+            find_generation: 0,
             language: Language::EnUs,
             filters: Vec::new(),
             choices: BTreeMap::new(),
@@ -157,10 +173,14 @@ impl Sheet {
             self.sorted = self.sorting.take();
             self.generation += 1;
         }
+        if self.find_generation != self.generation {
+            self.start_find();
+        }
         let sent = Sent {
             progress: self.document.progress(),
             filter: self.filter.as_ref().map(Filtering::progress),
             sorting: self.sorting.as_ref().map(Sorting::progress),
+            find: self.finding.as_ref().map(Finding::progress),
             generation: self.generation,
             revision: self.revision,
         };
@@ -180,6 +200,14 @@ impl Sheet {
             filters: &self.filters,
             sort: &self.sort,
             sorting: sent.sorting.as_ref(),
+            find: sent.find.as_ref().map(|progress| {
+                let total = self
+                    .finding
+                    .as_ref()
+                    .and_then(Finding::hits)
+                    .map_or(0, Hits::total);
+                (progress, total)
+            }),
             options: self.options,
             generation: sent.generation,
         }))
@@ -192,14 +220,16 @@ impl Sheet {
         choices::effective(self.document.profiles(), &self.choices)
     }
 
-    /// Whether indexing, the column scan, the filter or a count of values is
-    /// still going on, as far as the page was told, or a sort is to come.
+    /// Whether indexing, the column scan, the filter, the search or a count
+    /// of values is still going on, as far as the page was told, or a sort
+    /// is to come.
     #[must_use]
     pub fn working(&self) -> bool {
         self.sent.is_some_and(|sent| {
             !sent.progress.complete
                 || !sent.progress.profile_complete
                 || sent.filter.is_some_and(|filter| !filter.complete)
+                || sent.find.is_some_and(|find| !find.complete)
         }) || self.counted.is_some_and(|counted| !counted.complete)
             || self.sorting.is_some()
             || self.sort_waits
@@ -221,6 +251,71 @@ impl Sheet {
             return;
         }
         self.start_sort();
+    }
+
+    /// Looks for `request` in the rows shown, or stops looking with `None`.
+    /// Nothing changes when it cannot be looked for.
+    ///
+    /// # Errors
+    ///
+    /// When the regular expression is not valid: what is wrong with it.
+    pub fn find(&mut self, request: Option<FindRequest>) -> Result<(), String> {
+        let finder = match request {
+            Some(request) => Finder::new(request.into(), self.document.dialect().encoding)
+                .map_err(|reason| filters::regex_reason(&reason).to_owned())?,
+            None => None,
+        };
+        self.finder = finder;
+        self.start_find();
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Starts the search over the rows shown now, if there is one.
+    fn start_find(&mut self) {
+        self.finding = None;
+        self.find_generation = self.generation;
+        let Some(finder) = &self.finder else {
+            return;
+        };
+        let shown = Shown {
+            matcher: self.matcher.clone(),
+            order: self.sorted.as_ref().and_then(Sorting::shared_order),
+        };
+        self.finding = Some(self.document.find(shown, finder.clone()));
+    }
+
+    /// The match `step` goes to from `from`, once the search is done.
+    #[must_use]
+    pub fn find_step(&self, from: Place, step: Step) -> Option<Found> {
+        let finder = self.finder.as_ref()?;
+        let hits = self.finding.as_ref()?.hits()?;
+        hits.step(from, step, |position| {
+            self.shown_rows(position, 1)
+                .and_then(|rows| rows.cells.into_iter().next())
+                .map(|cells| finder.columns_in(cells.iter().map(String::as_str)))
+                .unwrap_or_default()
+        })
+    }
+
+    /// Where row `row` of the file (from 0) is among the rows shown, or the
+    /// first row shown after it when it is not shown: (position, row).
+    /// `None` when no row from it on is shown.
+    #[must_use]
+    pub fn position_of(&self, row: usize) -> Option<(usize, usize)> {
+        if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
+            // Shown rows are sorted: the nearest row after it may be anywhere.
+            return order
+                .iter()
+                .enumerate()
+                .map(|(position, &shown)| (position, shown as usize))
+                .filter(|&(_, shown)| shown >= row)
+                .min_by_key(|&(_, shown)| shown);
+        }
+        if let Some(filter) = &self.filter {
+            return filter.at_or_after(row);
+        }
+        (row < self.document.progress().rows).then_some((row, row))
     }
 
     /// Starts the sort over the rows the filter keeps, or waits for the
@@ -379,6 +474,18 @@ impl Sheet {
     /// while indexing or the filter has not got that far: ask again later.
     #[must_use]
     pub fn rows(&self, first: usize, count: usize) -> Option<Rows> {
+        let mut rows = self.shown_rows(first, count)?;
+        rows.found = self.finder.as_ref().map(|finder| {
+            rows.cells
+                .iter()
+                .map(|row| finder.columns_in(row.iter().map(String::as_str)))
+                .collect()
+        });
+        Some(rows)
+    }
+
+    /// [`Sheet::rows`], without the matches of a search.
+    fn shown_rows(&self, first: usize, count: usize) -> Option<Rows> {
         if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
             let shown = order
                 .iter()
@@ -394,12 +501,14 @@ impl Sheet {
             return Some(Rows {
                 cells,
                 numbers: Some(numbers),
+                found: None,
             });
         }
         let Some(filter) = &self.filter else {
             return self.document.rows(first, count).map(|cells| Rows {
                 cells,
                 numbers: None,
+                found: None,
             });
         };
         let runs = filter.runs(first, count)?;
@@ -411,6 +520,7 @@ impl Sheet {
         Some(Rows {
             cells,
             numbers: Some(numbers),
+            found: None,
         })
     }
 }
@@ -523,6 +633,7 @@ mod tests {
             progress: sheet.document.progress(),
             filter: sheet.filter.as_ref().map(Filtering::progress),
             sorting: sheet.sorting.as_ref().map(Sorting::progress),
+            find: sheet.finding.as_ref().map(Finding::progress),
             generation: sheet.generation,
             revision: sheet.revision,
         };
@@ -952,6 +1063,178 @@ mod tests {
         sheet.set_sort(vec![], PtBr);
         assert!(!sheet.sort_waits);
         assert!(!sheet.working());
+    }
+
+    fn looking_for(text: &str, regex: bool) -> FindRequest {
+        FindRequest {
+            text: text.to_owned(),
+            regex,
+            sensitive: false,
+        }
+    }
+
+    /// Waits for the search going on to be done, and gives what the page is
+    /// then told.
+    fn searched(sheet: &mut Sheet) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            sheet.update();
+            if sheet
+                .finding
+                .as_ref()
+                .is_none_or(|finding| finding.progress().complete)
+            {
+                sheet.forget_sent();
+                return sheet.update().unwrap();
+            }
+            assert!(Instant::now() < deadline, "the search never finished");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_search_done_between_ticks_is_still_told() {
+        let mut sheet = sheet("a.csv", b"id\n1\n");
+        indexed(&sheet);
+        sheet.find(Some(looking_for("1", false))).unwrap();
+        // The page heard the search was going on; it ended before the next
+        // tick, and the page has still to hear that.
+        sheet.sent = Some(sent(&sheet, |sent| {
+            sent.find = Some(FindProgress {
+                scanned: 0,
+                complete: false,
+            });
+        }));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sheet
+            .finding
+            .as_ref()
+            .is_some_and(|finding| finding.progress().complete)
+        {
+            assert!(Instant::now() < deadline, "the search never finished");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(sheet.working(), "the page has not heard the search is done");
+        assert!(sheet.update().is_some());
+        assert!(!sheet.working());
+    }
+
+    fn place(position: usize, column: usize) -> Place {
+        Place { position, column }
+    }
+
+    #[test]
+    fn finds_cells() {
+        let mut sheet = sheet(
+            "a.csv",
+            b"id,city\n1,Sao Paulo\n2,Rio\n3,S\xc3\xa3o Carlos\n",
+        );
+        indexed(&sheet);
+        assert_eq!(sheet.rows(0, 1).unwrap().found, None, "no search");
+        assert_eq!(sheet.find_step(place(0, 0), Step::Here), None);
+        sheet.find(Some(looking_for("são", false))).unwrap();
+        let description = searched(&mut sheet);
+        assert_eq!(description["find"]["total"], 2);
+        assert_eq!(description["find"]["complete"], true);
+        assert!(!sheet.working());
+        assert_eq!(
+            sheet.rows(0, 3).unwrap().found,
+            Some(vec![vec![1], vec![], vec![1]])
+        );
+        let found = sheet.find_step(place(1, 0), Step::Here).unwrap();
+        assert_eq!((found.place, found.index), (place(2, 1), 2));
+        let found = sheet.find_step(place(2, 1), Step::Next).unwrap();
+        assert_eq!((found.place, found.index), (place(0, 1), 1));
+
+        // A filter: the search runs again over the rows it keeps.
+        let not_rio = json!([{ "column": 1, "rule": { "kind": "text", "test": "not-contains", "text": "carlos", "sensitive": false } }]);
+        sheet.apply(requests(not_rio), Language::PtBr).unwrap();
+        assert_eq!(searched(&mut sheet)["find"]["total"], 1);
+
+        // No search: nothing found, nothing highlighted.
+        sheet.find(None).unwrap();
+        assert!(sheet.finding.is_none());
+        assert_eq!(sheet.rows(0, 1).unwrap().found, None);
+        assert_eq!(sheet.update().unwrap()["find"], Value::Null);
+    }
+
+    #[test]
+    fn finds_in_quoted_cells() {
+        let mut sheet = sheet(
+            "a.csv",
+            "id,name,city\n0,Márcia,\"Rio de Janeiro, RJ\"\n1,Íris,\"Belém, PA\"\n".as_bytes(),
+        );
+        indexed(&sheet);
+        sheet.find(Some(looking_for("Belém, PA", false))).unwrap();
+        assert_eq!(searched(&mut sheet)["find"]["total"], 1);
+    }
+
+    #[test]
+    fn finds_in_the_order_shown() {
+        let mut sheet = sheet("a.csv", b"n\nxb\na\nxa\n");
+        indexed(&sheet);
+        sheet.set_sort(sort_by(0, "ascending"), Language::PtBr);
+        sorted(&mut sheet);
+        sheet.find(Some(looking_for("^x", true))).unwrap();
+        searched(&mut sheet);
+        // Shown: a, xa, xb.
+        let found = sheet.find_step(place(0, 0), Step::Here).unwrap();
+        assert_eq!((found.place, found.index), (place(1, 0), 1));
+        let found = sheet.find_step(found.place, Step::Next).unwrap();
+        assert_eq!((found.place, found.index), (place(2, 0), 2));
+    }
+
+    #[test]
+    fn the_page_is_told_of_a_new_search() {
+        let mut sheet = sheet("a.csv", b"n\nxb\n");
+        indexed(&sheet);
+        sheet.update();
+        assert_eq!(sheet.update(), None, "nothing new");
+        sheet.find(None).unwrap();
+        assert_eq!(sheet.update().unwrap()["find"], Value::Null);
+    }
+
+    #[test]
+    fn a_bad_expression_changes_nothing() {
+        let mut sheet = sheet("a.csv", b"n\nxb\n");
+        indexed(&sheet);
+        sheet.find(Some(looking_for("b", false))).unwrap();
+        let reason = sheet.find(Some(looking_for("(", true))).unwrap_err();
+        assert!(reason.starts_with("unclosed"), "one line: {reason}");
+        assert_eq!(
+            searched(&mut sheet)["find"]["total"],
+            1,
+            "the search in place stays"
+        );
+    }
+
+    #[test]
+    fn where_a_row_is_shown() {
+        let mut sheet = sheet("a.csv", b"n,m\nc,1\nb,2\n,3\na,4\n");
+        indexed(&sheet);
+        assert_eq!(sheet.position_of(2), Some((2, 2)));
+        assert_eq!(sheet.position_of(4), None, "the file has four rows");
+        let not_empty = json!([{ "column": 0, "rule": { "kind": "not-empty" } }]);
+        sheet.apply(requests(not_empty), Language::PtBr).unwrap();
+        filtered(&sheet);
+        assert_eq!(sheet.position_of(1), Some((1, 1)));
+        assert_eq!(
+            sheet.position_of(2),
+            Some((2, 3)),
+            "row 2 is hidden: the next one"
+        );
+        assert_eq!(sheet.position_of(4), None);
+        sheet.set_sort(sort_by(0, "ascending"), Language::PtBr);
+        sorted(&mut sheet);
+        // Shown: a (3), b (1), c (0).
+        assert_eq!(sheet.position_of(0), Some((2, 0)));
+        assert_eq!(sheet.position_of(1), Some((1, 1)));
+        assert_eq!(
+            sheet.position_of(2),
+            Some((0, 3)),
+            "row 2 is hidden: the next one"
+        );
+        assert_eq!(sheet.position_of(4), None);
     }
 
     #[test]

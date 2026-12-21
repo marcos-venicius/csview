@@ -8,6 +8,7 @@ pub mod columns;
 pub mod detect;
 pub mod dialect;
 pub mod filter;
+pub mod find;
 pub mod index;
 pub mod options;
 pub mod records;

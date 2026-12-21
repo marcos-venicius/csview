@@ -50,6 +50,16 @@ impl RowSet {
 
     /// The rows at positions `first` to `first + count` (fewer where the
     /// set ends sooner), as runs of consecutive rows: (first row, count).
+    /// The first row of the set that is `row` or comes after it, with its
+    /// position in the set: (position, row). `None` when none does.
+    #[must_use]
+    pub fn at_or_after(&self, row: usize) -> Option<(usize, usize)> {
+        let index = self.runs.partition_point(|run| run.start + run.len <= row);
+        let run = self.runs.get(index)?;
+        let row = row.max(run.start);
+        Some((run.before + row - run.start, row))
+    }
+
     #[must_use]
     pub fn runs(&self, first: usize, count: usize) -> Vec<(usize, usize)> {
         let end = (first + count).min(self.count());
@@ -90,6 +100,20 @@ mod tests {
         assert_eq!(rows.runs.len(), 3);
         assert_eq!(rows.runs(0, 6), [(3, 3), (9, 2), (20, 1)]);
         assert_eq!(rows.runs[2].before, 5);
+    }
+
+    #[test]
+    fn the_first_row_at_or_after_one() {
+        let rows = set(&[3, 4, 5, 9, 10, 20]);
+        assert_eq!(rows.at_or_after(0), Some((0, 3)));
+        assert_eq!(rows.at_or_after(3), Some((0, 3)));
+        assert_eq!(rows.at_or_after(5), Some((2, 5)));
+        assert_eq!(rows.at_or_after(6), Some((3, 9)));
+        assert_eq!(rows.at_or_after(10), Some((4, 10)));
+        assert_eq!(rows.at_or_after(11), Some((5, 20)));
+        assert_eq!(rows.at_or_after(20), Some((5, 20)));
+        assert_eq!(rows.at_or_after(21), None);
+        assert_eq!(RowSet::new().at_or_after(0), None);
     }
 
     #[test]

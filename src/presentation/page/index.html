@@ -37,6 +37,12 @@
           <path d="M3 18l2.4-6.6A2 2 0 0 1 7.3 10H21l-2.6 7.2A2 2 0 0 1 16.5 18.6H4z" />
         </svg>
       </button>
+      <button id="find-button" class="icon" type="button" data-action="find" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="6" />
+          <path d="M20 20l-4.5-4.5" />
+        </svg>
+      </button>
       <button id="clear-filters" class="icon" type="button" data-action="clear_filters" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M3 5h13l-5 6.5V18l-3-1.5v-5z" />
@@ -89,6 +95,23 @@
         <div id="rows"></div>
       </div>
       <div id="vscroll"><div id="thumb"></div></div>
+
+      <!-- Find (dom/findbar.js, FR-31): floats over the grid's top-right corner. -->
+      <search id="findbar" hidden>
+        <input id="find-text" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="find.placeholder" data-i18n-label="find.label" />
+        <span id="find-count" aria-live="polite"></span>
+        <button id="find-sensitive" class="find-toggle" type="button" aria-pressed="false">Aa</button>
+        <button id="find-regex" class="find-toggle" type="button" aria-pressed="false">.*</button>
+        <button id="find-previous" class="find-step" type="button">
+          <svg class="find-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6" /></svg>
+        </button>
+        <button id="find-next" class="find-step" type="button">
+          <svg class="find-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+        </button>
+        <button id="find-close" class="find-step" type="button">
+          <svg class="find-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>
+        </button>
+      </search>
     </div>
 
     <main id="start">
@@ -163,6 +186,19 @@
 
     <!-- The column menu (dom/columnmenu.js): opened from a column's header,
          under it, over a clear layer that closes it when clicked. -->
+    <!-- Go to row (dom/gotorow.js, FR-32): a small box at the top of the grid. -->
+    <div id="goto" class="modal clear" hidden>
+      <div class="dialog popover goto" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="goto-label">
+        <form id="goto-form" class="goto-form">
+          <!-- biome-ignore lint/a11y/noLabelWithoutControl: its text comes from the translation files -->
+          <label id="goto-label" for="goto-row" data-i18n="goto.label"></label>
+          <input id="goto-row" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" />
+          <span id="goto-hint" class="faint"></span>
+        </form>
+        <p id="goto-error" class="goto-error"></p>
+      </div>
+    </div>
+
     <div id="column-menu" class="modal clear" hidden>
       <div class="dialog popover" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="menu-title">
         <!-- biome-ignore lint/a11y/useHeadingContent: dom/columnmenu.js fills it with the column's title -->

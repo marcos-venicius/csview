@@ -77,3 +77,25 @@ test("rows keep their numbers in the file", () => {
   assert.equal(cache.number(0), 0, "dropped with its block");
   assert.equal(cache.number(BLOCK), 8);
 });
+
+test("cells that match a search", () => {
+  const cache = new RowCache(1);
+  assert.equal(cache.found(0, 0), false, "nothing stored");
+  cache.store(
+    0,
+    [
+      ["a", "b"],
+      ["c", "d"],
+    ],
+    null,
+    [[1], [0]],
+  );
+  assert.equal(cache.found(0, 1), true);
+  assert.equal(cache.found(0, 0), false);
+  assert.equal(cache.found(1, 0), true, "the second row of the block");
+  assert.equal(cache.found(1, 1), false);
+  assert.equal(cache.found(2, 1), false, "beyond the rows");
+  cache.store(BLOCK, [["e"]]);
+  assert.equal(cache.found(BLOCK, 0), false, "no search");
+  assert.equal(cache.matches.has(0), false, "dropped with its block");
+});

@@ -17,6 +17,8 @@ export class RowCache {
     this.blocks = new Map();
     /** @type {Map<number, number[]>} block start → the rows' numbers in the file */
     this.numbers = new Map();
+    /** @type {Map<number, number[][]>} block start → each row's columns that match a search */
+    this.matches = new Map();
     /** @type {Set<number>} blocks asked for and not yet answered */
     this.asked = new Set();
   }
@@ -27,6 +29,11 @@ export class RowCache {
    */
   number(row) {
     return this.numbers.get(blockOf(row))?.[row % BLOCK] ?? row;
+  }
+
+  /** Whether the cell of `row` in `column` holds what is looked for. */
+  found(row, column) {
+    return this.matches.get(blockOf(row))?.[row % BLOCK]?.includes(column) ?? false;
   }
 
   /** The cells of `row`, or undefined when it has not arrived. */
@@ -53,18 +60,21 @@ export class RowCache {
   }
 
   /**
-   * Keeps the rows Rust sent for the block starting at `first`, and their
-   * numbers in the file when a filter leaves rows out (null otherwise).
+   * Keeps the rows Rust sent for the block starting at `first`, their
+   * numbers in the file when a filter leaves rows out, and the columns of
+   * each that match a search (null otherwise).
    */
-  store(first, rows, numbers = null) {
+  store(first, rows, numbers = null, found = null) {
     this.asked.delete(first);
     this.blocks.delete(first);
     this.blocks.set(first, rows);
     this.numbers.set(first, numbers);
+    this.matches.set(first, found);
     while (this.blocks.size > this.maxBlocks) {
       const oldest = this.blocks.keys().next().value;
       this.blocks.delete(oldest);
       this.numbers.delete(oldest);
+      this.matches.delete(oldest);
     }
   }
 }

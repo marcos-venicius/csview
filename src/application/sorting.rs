@@ -33,7 +33,7 @@ struct Shared {
     scan: Scan,
     /// Set as the scan is, for the sort that comes after it.
     cancel: AtomicBool,
-    order: OnceLock<Vec<u32>>,
+    order: OnceLock<Arc<[u32]>>,
 }
 
 impl Sorting {
@@ -82,7 +82,13 @@ impl Sorting {
     /// The rows in order, by number in the file (from 0), once sorted.
     #[must_use]
     pub fn order(&self) -> Option<&[u32]> {
-        self.shared.order.get().map(Vec::as_slice)
+        self.shared.order.get().map(|order| &**order)
+    }
+
+    /// [`Sorting::order`], to keep beyond the sort, such as for a search.
+    #[must_use]
+    pub fn shared_order(&self) -> Option<Arc<[u32]>> {
+        self.shared.order.get().cloned()
     }
 }
 
@@ -122,7 +128,7 @@ fn sort(
             Step::Batch { finished: true } => {
                 if let Some(keys) = sorter.take() {
                     let order = keys.finish(dialect.encoding, &shared.cancel);
-                    shared.order.set(order).ok();
+                    shared.order.set(order.into()).ok();
                 }
             }
             Step::Batch { finished: false } => {}
@@ -177,6 +183,10 @@ mod tests {
         let text = "id,name\n0,c\n1,a\n2,b\n";
         let (sorting, progress) = sorted(text, None);
         assert_eq!(sorting.order(), Some([1, 2, 0].as_slice()));
+        assert_eq!(
+            sorting.shared_order().as_deref(),
+            Some([1, 2, 0].as_slice())
+        );
         assert_eq!(progress.scanned, text.len());
     }
 

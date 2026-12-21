@@ -38,16 +38,17 @@ M4d,"Multi-column sort in the background, each column compared by its type","FR-
 M4d,Previous order shown until the new sort is done; progress in the status bar,FR-30,done,acdb5c8
 M4d,Sort entries in the column menu; Alt+Down opens the active column's menu,"FR-22, FR-27",done,acdb5c8
 M4d,"'Sorted by' strip: toggle direction, drag to reorder, remove, clear; marks in the header","FR-27, FR-28",done,acdb5c8
-M5,"Find (Ctrl+F), highlighting matches without hiding rows",FR-31,to do,
-M5,Go to row (Ctrl+G),FR-32,to do,
-M5,Range selection with the mouse and Shift+arrows,FR-43,to do,
-M5,Copy as TSV (Ctrl+C),FR-44,to do,
-M5,Status bar: count and sum of the selection,FR-56,to do,
-M5,"Zoom per tab, remembered between runs",FR-57,to do,
+M5a,"Find (Ctrl+F) with next/previous and 'N of M', ignoring case and accents or by regular expression",FR-31,done,
+M5a,"Go to row (Ctrl+G) by file row number; a row hidden by the filter goes to the next visible one, with a notice",FR-32,done,
+M5b,"Range selection: mouse, Shift+arrows, Shift+Space, Ctrl+Space, Ctrl+A, row numbers and headers",FR-43,to do,
+M5b,Copy as TSV (Ctrl+C),FR-44,to do,
+M5b,Status bar: count and sum of the selection,FR-56,to do,
+M5c,"Zoom per tab, remembered per file; a file never opened starts at 100%",FR-57,to do,
 M6,"Edit cells, in the grid and in the edit bar; options list for enum columns","FR-33, FR-34",to do,
 M6,Rename a column title,FR-35,to do,
 M6,"Insert, delete and duplicate rows, also with a filter active","FR-36, FR-37",to do,
 M6,Undo and redo,FR-45,to do,
+M6,"Cut (Ctrl+X), paste a block of cells (Ctrl+V) and clear the selection (Delete)",FR-44,to do,
 M6,Edited rows stay visible until the filter runs again,FR-46,to do,
 M6,"Read-only mode, also with --readonly","FR-04, FR-47",to do,
 M6,Save and Save as: atomic write keeping the original dialect,"FR-19, FR-48, FR-49, FR-50",to do,

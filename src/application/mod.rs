@@ -8,6 +8,7 @@
 pub mod counting;
 pub mod document;
 pub mod filtering;
+pub mod finding;
 pub mod options;
 pub mod ports;
 pub mod recent;

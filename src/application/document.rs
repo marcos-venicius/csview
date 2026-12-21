@@ -10,12 +10,14 @@ use std::thread::{self, JoinHandle};
 
 use super::counting::{CountRequest, Counting};
 use super::filtering::Filtering;
+use super::finding::{Finding, Shown};
 use super::ports::ByteSource;
 use super::scan::{Scan, Step};
 use super::sorting::Sorting;
 use crate::domain::detect::{Overrides, SAMPLE_LEN, detect, looks_binary};
 use crate::domain::dialect::Dialect;
 use crate::domain::filter::Matcher;
+use crate::domain::find::Finder;
 use crate::domain::index::{RowIndex, STRIDE};
 use crate::domain::options::OptionGuess;
 use crate::domain::records::{RecordReader, RecordSpan};
@@ -225,6 +227,12 @@ impl Document {
     #[must_use]
     pub fn count_values(&self, request: CountRequest) -> Counting {
         Counting::start(Arc::clone(&self.source), self.dialect, request)
+    }
+
+    /// Starts looking for `finder`'s matches in the rows `shown`.
+    #[must_use]
+    pub fn find(&self, shown: Shown, finder: Finder) -> Finding {
+        Finding::start(Arc::clone(&self.source), self.dialect, shown, finder)
     }
 
     /// Starts putting the rows that pass `matcher` (every row, without

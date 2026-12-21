@@ -319,6 +319,32 @@ impl Test {
     }
 }
 
+/// One rule made ready to run on many cells of any column, such as what
+/// Find looks for (FR-31).
+#[derive(Debug, Clone)]
+pub struct CellTest {
+    test: Test,
+    encoding: Encoding,
+}
+
+impl CellTest {
+    /// Makes `rule` ready to run on cells written in `encoding`.
+    ///
+    /// # Errors
+    ///
+    /// When a regular expression is not valid; the error names column 0.
+    pub fn new(rule: Rule, encoding: Encoding) -> Result<Self, FilterError> {
+        let test = Test::new(Filter { column: 0, rule })?;
+        Ok(Self { test, encoding })
+    }
+
+    /// Whether `cell`, raw bytes, passes.
+    #[must_use]
+    pub fn passes(&self, cell: &[u8]) -> bool {
+        self.test.passes(cell, self.encoding)
+    }
+}
+
 /// Filters made ready to run on every row of a file.
 #[derive(Debug, Clone)]
 pub struct Matcher {
@@ -355,6 +381,34 @@ mod tests {
     use crate::domain::types::{AMERICAN, BRAZILIAN};
 
     const UTF8: Encoding = Encoding::Utf8 { bom: false };
+
+    #[test]
+    fn one_rule_on_its_own() {
+        let rule = Rule::Text {
+            test: TextTest::Contains,
+            text: "acao".to_owned(),
+            sensitive: false,
+        };
+        let test = CellTest::new(rule, UTF8).unwrap();
+        assert!(test.passes("Ação".as_bytes()));
+        assert!(!test.passes(b"aco"));
+        let cedilla = Rule::Text {
+            test: TextTest::Equals,
+            text: "ç".to_owned(),
+            sensitive: true,
+        };
+        let latin = CellTest::new(cedilla, Encoding::Windows1252).unwrap();
+        assert!(latin.passes(b"\xe7"), "read in the file's encoding");
+        let error = CellTest::new(
+            Rule::Regex {
+                pattern: "(".to_owned(),
+                sensitive: true,
+            },
+            UTF8,
+        )
+        .unwrap_err();
+        assert!(matches!(error, FilterError::Regex { column: 0, .. }));
+    }
 
     /// Which of `cells` pass `rule`, applied to column 0.
     fn kept<'a>(rule: Rule, cells: &[&'a str]) -> Vec<&'a str> {

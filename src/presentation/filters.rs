@@ -311,6 +311,17 @@ pub fn matcher(
         .map_err(Problem::Filter)
 }
 
+/// What is wrong with a regular expression, as the regex crate says it,
+/// in one line: the crate draws the pattern and a caret over several lines
+/// before saying what is wrong, and only that is kept.
+#[must_use]
+pub fn regex_reason(reason: &str) -> &str {
+    reason
+        .lines()
+        .last()
+        .map_or("", |last| last.trim_start_matches("error: "))
+}
+
 /// What the status bar says of `problem`, naming the column by its title in
 /// `titles`.
 #[must_use]
@@ -321,16 +332,9 @@ pub fn problem_text(strings: &Strings, problem: &Problem, titles: &[String]) -> 
         Problem::Request(RequestError::NoSecondBound(column)) => {
             ("filter.error.between", *column, "")
         }
-        // The regex crate draws the pattern and a caret over several lines
-        // before saying what is wrong: the status bar keeps only that.
-        Problem::Filter(FilterError::Regex { column, reason }) => (
-            "filter.error.regex",
-            *column,
-            reason
-                .lines()
-                .last()
-                .map_or("", |last| last.trim_start_matches("error: ")),
-        ),
+        Problem::Filter(FilterError::Regex { column, reason }) => {
+            ("filter.error.regex", *column, regex_reason(reason))
+        }
     };
     let title = titles.get(column).map_or("", String::as_str);
     strings.fill(key, &[("column", title), ("reason", reason)])

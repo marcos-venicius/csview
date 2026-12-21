@@ -23,6 +23,7 @@ use wry::{DragDropEvent, WebView, WebViewBuilder};
 use super::choices::TypeChoice;
 use super::drop::{self, Dropped};
 use super::filters::{self, FilterRequest, Problem};
+use super::finds::FindRequest;
 use super::i18n::{self, Strings};
 use super::ipc::{self, Message, View};
 use super::protocol::{self, SCHEME};
@@ -38,6 +39,7 @@ use crate::application::state::{Geometry, State};
 use crate::application::tabs::{Closed, Opening, Scope, Tabs};
 use crate::domain::columns::column_titles;
 use crate::domain::detect::Overrides;
+use crate::domain::find::{Place, Step};
 use crate::infrastructure::mapped_file::MappedFile;
 
 /// What a window opens at when nothing is remembered, in logical pixels.
@@ -216,6 +218,14 @@ impl App {
             } => self.set_type(tab, column, choice),
             Message::CountValues { tab, column } => self.count_values(tab, column),
             Message::Sort { tab, sort } => self.sort(tab, sort),
+            Message::Find { tab, query } => self.find(tab, query),
+            Message::FindStep {
+                tab,
+                position,
+                column,
+                step,
+            } => self.find_step(tab, Place { position, column }, step.into()),
+            Message::GoToRow { tab, row } => self.go_to_row(tab, row),
             Message::Open { path } => {
                 self.open_all(&[path]);
             }
@@ -617,6 +627,47 @@ impl App {
         self.changed(tab, result);
     }
 
+    /// Looks for `query` in tab `tab`, or tells the page why it cannot.
+    fn find(&mut self, tab: u64, query: Option<FindRequest>) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        match sheet.find(query) {
+            Ok(()) => self.tick(),
+            Err(reason) => self.call("findFailed", &reason),
+        }
+    }
+
+    /// Tells the page which match `step` goes to from `from` in tab `tab`.
+    fn find_step(&mut self, tab: u64, from: Place, step: Step) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        let found = sheet.find_step(from, step).map(|found| {
+            json!({
+                "position": found.place.position,
+                "column": found.place.column,
+                "index": found.index,
+            })
+        });
+        self.script(&format!("window.csview.found({tab}, {})", json!(found)));
+    }
+
+    /// Tells the page where row `row` of tab `tab` is shown, or the row shown
+    /// after it.
+    fn go_to_row(&mut self, tab: u64, row: usize) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        let shown = sheet
+            .position_of(row)
+            .map(|(position, shown)| json!({ "position": position, "row": shown }));
+        self.script(&format!(
+            "window.csview.wentTo({tab}, {row}, {})",
+            json!(shown)
+        ));
+    }
+
     /// Counts the values of a column of tab `tab` for its menu, or stops.
     fn count_values(&mut self, tab: u64, column: Option<usize>) {
         let language = self.settings.language_or(self.system_language);
@@ -672,9 +723,10 @@ impl App {
         if let Some(rows) = sheet.rows(first, count) {
             let cells = serde_json::to_string(&rows.cells).unwrap_or_default();
             let numbers = serde_json::to_string(&rows.numbers).unwrap_or_default();
+            let found = serde_json::to_string(&rows.found).unwrap_or_default();
             let generation = sheet.generation();
             self.script(&format!(
-                "window.csview.rows({tab}, {first}, {cells}, {numbers}, {generation})"
+                "window.csview.rows({tab}, {first}, {cells}, {numbers}, {generation}, {found})"
             ));
         } else {
             self.waiting.push(first, count);
