@@ -14,5 +14,7 @@ pub mod options;
 pub mod records;
 pub mod rows;
 pub mod sort;
+pub mod tally;
+pub mod tsv;
 pub mod types;
 pub mod values;

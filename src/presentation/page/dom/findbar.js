@@ -193,6 +193,9 @@ export class FindBar {
         }
       } else if (key === "Escape") {
         event.preventDefault();
+        // It closes the bar only: the selection, which has the focus
+        // again by the time the document hears it, stays.
+        event.stopPropagation();
         this.hide();
       }
     });

@@ -205,5 +205,22 @@
   "goto.hint": "1 to {rows}",
   "goto.invalid": "Type a row number from 1 to {rows}",
   "goto.hidden": "Row {row} is hidden by the filter; showing row {shown}",
-  "goto.hidden_none": "Row {row} is hidden by the filter, and so are the rows after it"
+  "goto.hidden_none": "Row {row} is hidden by the filter, and so are the rows after it",
+  "action.extend": "Extend the selection",
+  "action.select_row": "Select whole rows",
+  "action.select_column": "Select whole columns",
+  "action.select_all": "Select all",
+  "action.copy": "Copy the selection",
+  "selection.counting": "Counting… {percent}%",
+  "selection.count": "Count: {count}",
+  "selection.sum": "Sum: {sum}",
+  "copy.confirm_title": "Copy {cells} cells?",
+  "copy.confirm_text": "That is about {size} of text, and may take a while. Esc stops the copy.",
+  "copy.confirm": "Copy",
+  "copy.cancel": "Cancel",
+  "copy.copying": "Copying… {percent}% (Esc to stop)",
+  "copy.done": "{cells} cells copied",
+  "copy.done_one": "1 cell copied",
+  "copy.cancelled": "Copy stopped",
+  "action.clear_selection": "Clear the selection"
 }

@@ -3,12 +3,14 @@ import { test } from "node:test";
 
 import {
   clampTop,
+  columnAt,
   columnOffsets,
   ensureColumnVisible,
   ensureVisible,
   MIN_THUMB,
   maxTop,
   ROW_HEIGHT,
+  rowAt,
   thumb,
   topFromThumb,
   visibleColumns,
@@ -106,4 +108,25 @@ test("bringing a column on screen", () => {
   assert.equal(ensureColumnVisible(offsets, 2, 0, 229), 1);
   assert.equal(ensureColumnVisible(offsets, 3, 0, 100), 230);
   assert.equal(ensureColumnVisible(offsets, 1, 100, 50), 100);
+});
+
+test("the row under the pointer, kept within the rows", () => {
+  assert.equal(rowAt(10, 0, 100), 10);
+  assert.equal(rowAt(10.5, ROW_HEIGHT * 0.4, 100), 10);
+  assert.equal(rowAt(10.5, ROW_HEIGHT * 0.5, 100), 11);
+  assert.equal(rowAt(10, ROW_HEIGHT * 3, 100), 13);
+  assert.equal(rowAt(0, -5, 100), 0, "above the grid");
+  assert.equal(rowAt(95, ROW_HEIGHT * 10, 100), 99, "below the last row");
+  assert.equal(rowAt(0, 50, 0), 0, "no rows");
+});
+
+test("the column under the pointer, kept within the columns", () => {
+  const offsets = columnOffsets([100, 50, 80]);
+  assert.equal(columnAt(offsets, 0), 0);
+  assert.equal(columnAt(offsets, 99), 0);
+  assert.equal(columnAt(offsets, 100), 1);
+  assert.equal(columnAt(offsets, 229), 2);
+  assert.equal(columnAt(offsets, 230), 2, "past the last column");
+  assert.equal(columnAt(offsets, -10), 0, "left of the first");
+  assert.equal(columnAt([0], 10), 0, "no columns");
 });

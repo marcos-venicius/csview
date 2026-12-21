@@ -260,6 +260,7 @@
       <span id="status-notice" class="warning"></span>
       <span id="status-rows"></span>
       <span id="status-cell"></span>
+      <span id="status-selection"></span>
       <span id="status-ragged" class="warning"></span>
       <button id="status-delimiter" class="status-button" type="button"></button>
       <button id="status-encoding" class="status-button" type="button"></button>
@@ -365,6 +366,23 @@
           <span class="buttons">
             <button class="secondary" type="button" data-close data-i18n="options.cancel"></button>
             <button id="file-options-reopen" class="primary" type="button" data-i18n="options.reopen"></button>
+          </span>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Asked before copying a very large selection (dom/copyconfirm.js, FR-44). -->
+    <div id="copy-confirm" class="modal" hidden>
+      <div class="dialog narrow" role="alertdialog" aria-modal="true" tabindex="-1" aria-labelledby="copy-confirm-title" aria-describedby="copy-confirm-text">
+        <header>
+          <!-- biome-ignore lint/a11y/useHeadingContent: dom/copyconfirm.js fills it from the translation files -->
+          <h2 id="copy-confirm-title"></h2>
+        </header>
+        <p id="copy-confirm-text" class="copy-confirm-text"></p>
+        <footer>
+          <span class="buttons">
+            <button class="secondary" type="button" data-close data-i18n="copy.cancel"></button>
+            <button id="copy-confirm-go" class="primary" type="button" data-i18n="copy.confirm"></button>
           </span>
         </footer>
       </div>

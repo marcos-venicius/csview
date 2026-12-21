@@ -16,13 +16,26 @@ import {
 } from "../lib/format.js";
 import { navigate } from "../lib/navigation.js";
 import { BLOCK, RowCache } from "../lib/rowcache.js";
+import {
+  block,
+  extend,
+  holds,
+  isRange,
+  rangeOf,
+  selectionText,
+  single,
+  wholeColumns,
+  wholeRows,
+} from "../lib/selection.js";
 import { markOf } from "../lib/sortlist.js";
 import {
   clampTop,
+  columnAt,
   columnOffsets,
   ensureColumnVisible,
   ensureVisible,
   ROW_HEIGHT,
+  rowAt,
   thumb,
   topFromThumb,
   visibleColumns,
@@ -34,6 +47,12 @@ const $ = (id) => document.getElementById(id);
 
 /** How long the view settles before Rust hears of it, in milliseconds. */
 const REPORT_AFTER = 250;
+
+/** How long a selection settles before it is counted, in milliseconds. */
+const MEASURE_AFTER = 150;
+
+/** How often a drag past the grid's edge scrolls it, in milliseconds. */
+const DRAG_SCROLL = 50;
 
 function element(className, text) {
   const node = document.createElement("div");
@@ -48,14 +67,21 @@ export class Grid {
   /**
    * @param {(key: string, values?: object) => string} t
    * @param {(value: number) => string} count number formatter
+   * @param {(plain: string) => string} sum formatter of a sum Rust wrote
    * @param {(message: object) => void} send message to Rust
    */
-  constructor(t, count, send) {
+  constructor(t, count, sum, send) {
     this.t = t;
     this.count = count;
+    this.sum = sum;
     this.send = send;
     this.frame = 0;
     this.report = 0;
+    this.measureTimer = 0;
+    /** The number of the last selection Rust was asked to count. */
+    this.selectionId = 0;
+    /** A drag selecting cells, rows or columns, while the button is held. */
+    this.drag = null;
     /** Opens the menu of a column, under its header: set by app.js. */
     this.openMenu = (_column, _header) => {};
     this.reported = "";
@@ -76,6 +102,12 @@ export class Grid {
     this.total = 0;
     this.top = view?.top ?? 0;
     this.active = { row: view?.row ?? 0, column: view?.column ?? 0 };
+    this.selection = single(this.active);
+    clearTimeout(this.measureTimer);
+    /** What Rust said of the selection: how the count goes, or its result. */
+    this.counted = null;
+    /** Whether Rust is counting a selection, to tell it when there is none. */
+    this.measuring = false;
     this.pendingLeft = view?.left ?? 0;
     this.widths = [];
     this.offsets = [0];
@@ -122,6 +154,10 @@ export class Grid {
       this.cache = new RowCache();
       this.top = 0;
       this.active = { row: 0, column: this.active.column };
+      // The rows selected are gone; Rust forgets them on its own.
+      this.selection = single(this.active);
+      this.counted = null;
+      this.measuring = false;
     }
     this.generation = doc.generation;
     this.doc = doc;
@@ -208,10 +244,21 @@ export class Grid {
       "--numbers-width",
       `${numbersWidth(this.count(Math.max(this.doc.complete ? this.doc.rows : this.doc.estimatedRows, 1)))}px`,
     );
+    const selected = this.selected();
+    const range = isRange(selected);
     const header = $("header-inner");
     header.style.width = `${width}px`;
     header.style.transform = `translateX(${-left}px)`;
-    header.replaceChildren(...this.columnsShown(shown, (index) => this.title(index)));
+    header.replaceChildren(
+      ...this.columnsShown(shown, (index) => {
+        const title = this.title(index);
+        title.classList.toggle(
+          "selected",
+          range && index >= selected.left && index <= selected.right,
+        );
+        return title;
+      }),
+    );
 
     const lines = [];
     const numbers = [];
@@ -232,6 +279,9 @@ export class Grid {
           if (index === this.active.row && column === this.active.column) {
             cell.classList.add("active");
           }
+          if (range && holds(selected, index, column)) {
+            cell.classList.add("selected");
+          }
           if (this.cache.found(index, column)) {
             cell.classList.add("found");
           }
@@ -240,7 +290,12 @@ export class Grid {
       );
       lines.push(line);
       const number = element("number", this.count(this.cache.number(index) + 1));
+      number.dataset.row = index;
       number.classList.toggle("active", index === this.active.row);
+      number.classList.toggle(
+        "selected",
+        range && index >= selected.top && index <= selected.bottom,
+      );
       numbers.push(number);
     }
     const area = $("rows");
@@ -332,6 +387,7 @@ export class Grid {
     $("status-ragged").textContent = texts.ragged;
     $("status-delimiter").textContent = texts.delimiter;
     $("status-encoding").textContent = texts.encoding;
+    $("status-selection").textContent = selectionText(this.t, this.count, this.sum, this.counted);
   }
 
   /** Asks for the rows on screen again, such as for a new search's matches. */
@@ -345,9 +401,15 @@ export class Grid {
     $("body").focus();
   }
 
-  /** Moves the active cell and scrolls it on screen. */
+  /** Moves the active cell, alone in the selection, and scrolls it on screen. */
   activate(cell) {
     this.active = cell;
+    this.select(single(cell));
+    this.reveal(cell);
+  }
+
+  /** Scrolls `cell` on screen. */
+  reveal(cell) {
     this.top = ensureVisible(this.top, cell.row, this.visible());
     const body = $("body");
     body.scrollLeft = ensureColumnVisible(
@@ -357,6 +419,142 @@ export class Grid {
       body.clientWidth,
     );
     this.schedule();
+  }
+
+  /** The size of what can be selected. */
+  size() {
+    return {
+      rows: this.total,
+      columns: this.doc?.columns.length ?? 0,
+      pageRows: Math.max(1, Math.floor(this.visible())),
+    };
+  }
+
+  /** The block of cells selected (see ../lib/selection.js). */
+  selected() {
+    return block(this.active, this.selection, this.size());
+  }
+
+  /**
+   * Selects from the active cell to `selection`'s other corner, and has
+   * Rust count it once it settles, if it is more than the active cell.
+   */
+  select(selection) {
+    this.selection = selection;
+    this.counted = null;
+    clearTimeout(this.measureTimer);
+    if (isRange(this.selected())) {
+      this.measureTimer = setTimeout(() => this.measure(), MEASURE_AFTER);
+    } else if (this.measuring) {
+      this.measuring = false;
+      this.send({ type: "select", tab: this.tab, id: this.selectionId, range: null });
+    }
+    this.schedule();
+  }
+
+  measure() {
+    this.selectionId += 1;
+    this.measuring = true;
+    const range = rangeOf(this.selected());
+    this.send({ type: "select", tab: this.tab, id: this.selectionId, range });
+  }
+
+  /** What Rust says of the selection it was asked to count last. */
+  setMeasured(measured) {
+    if (measured.id === this.selectionId && this.measuring) {
+      this.counted = measured;
+      this.schedule();
+    }
+  }
+
+  /** Selects the rows of the selection whole (Shift+Space). */
+  selectRows() {
+    this.select(wholeRows(this.selection));
+  }
+
+  /** Selects the columns of the selection whole (Ctrl+Space). */
+  selectColumns() {
+    this.select(wholeColumns(this.selection));
+  }
+
+  /** Leaves the active cell alone selected (Esc). */
+  collapse() {
+    if (isRange(this.selected())) {
+      this.select(single(this.active));
+    }
+  }
+
+  /** Selects every cell (Ctrl+A). */
+  selectAll() {
+    this.select({ end: this.selection.end, whole: "all" });
+  }
+
+  /**
+   * Starts a click or a drag in the grid: on cells (`kind` "cells"), row
+   * numbers ("rows") or column titles ("columns"), at `cell`. Shift moves
+   * the other corner; otherwise `cell` becomes the active cell.
+   */
+  press(kind, cell, shift) {
+    const whole = kind === "cells" ? null : kind;
+    if (shift) {
+      this.select({ end: cell, whole });
+    } else {
+      this.active = cell;
+      this.select({ end: cell, whole });
+    }
+    // Where the pointer is comes with its first move: a click alone is no drag.
+    this.drag = {
+      kind,
+      x: null,
+      y: null,
+      timer: setInterval(() => this.dragScroll(), DRAG_SCROLL),
+    };
+  }
+
+  /** The pointer moved during a drag: the other corner goes under it. */
+  dragTo(x, y) {
+    if (!this.drag || !this.doc) {
+      return;
+    }
+    this.drag.x = x;
+    this.drag.y = y;
+    const body = $("body").getBoundingClientRect();
+    const row = rowAt(this.top, y - body.top, this.total);
+    const column = columnAt(this.offsets, x - body.left + $("body").scrollLeft);
+    const end = {
+      row: this.drag.kind === "columns" ? this.selection.end.row : row,
+      column: this.drag.kind === "rows" ? this.selection.end.column : column,
+    };
+    if (end.row !== this.selection.end.row || end.column !== this.selection.end.column) {
+      this.select({ end, whole: this.selection.whole });
+    }
+  }
+
+  /** A drag held past the grid's edge scrolls it that way. */
+  dragScroll() {
+    const { x, y } = this.drag;
+    if (x === null) {
+      return;
+    }
+    const body = $("body");
+    const edges = body.getBoundingClientRect();
+    if (this.drag.kind !== "columns" && (y < edges.top || y > edges.bottom)) {
+      this.top += y < edges.top ? -1 : 1;
+    }
+    if (this.drag.kind !== "rows" && (x < edges.left || x > edges.right)) {
+      body.scrollLeft += x < edges.left ? -ROW_HEIGHT : ROW_HEIGHT;
+    }
+    this.top = clampTop(this.top, this.total, this.visible());
+    this.dragTo(x, y);
+    this.schedule();
+  }
+
+  /** The button was let go: the drag ends. */
+  release() {
+    if (this.drag) {
+      clearInterval(this.drag.timer);
+      this.drag = null;
+    }
   }
 
   listen() {
@@ -376,19 +574,63 @@ export class Grid {
     body.addEventListener("scroll", () => this.schedule());
     body.addEventListener("mousedown", (event) => {
       const cell = event.target.closest(".cell");
-      if (cell) {
-        this.activate({ row: Number(cell.dataset.row), column: Number(cell.dataset.column) });
+      if (cell && event.button === 0) {
+        const at = { row: Number(cell.dataset.row), column: Number(cell.dataset.column) };
+        this.press("cells", at, event.shiftKey);
       }
     });
+    $("numbers").addEventListener("mousedown", (event) => {
+      const number = event.target.closest(".number");
+      if (number && event.button === 0 && this.doc) {
+        event.preventDefault();
+        const first = visibleColumns(this.offsets, body.scrollLeft, body.clientWidth).first;
+        const column = event.shiftKey ? this.selection.end.column : first;
+        this.press("rows", { row: Number(number.dataset.row), column }, event.shiftKey);
+        body.focus();
+      }
+    });
+    $("header-inner").addEventListener("mousedown", (event) => {
+      const title = event.target.closest(".title");
+      if (title && !event.target.closest(".menu-button") && event.button === 0 && this.doc) {
+        event.preventDefault();
+        const row = event.shiftKey ? this.selection.end.row : Math.ceil(this.top);
+        const at = {
+          row: Math.min(row, Math.max(this.total - 1, 0)),
+          column: Number(title.dataset.column),
+        };
+        this.press("columns", at, event.shiftKey);
+        body.focus();
+      }
+    });
+    $("corner").addEventListener("mousedown", (event) => {
+      if (event.button === 0 && this.doc) {
+        event.preventDefault();
+        this.selectAll();
+        body.focus();
+      }
+    });
+    window.addEventListener("mousemove", (event) => {
+      // The button let go outside the window sends no mouseup here.
+      if (event.buttons === 0) {
+        this.release();
+      } else {
+        this.dragTo(event.clientX, event.clientY);
+      }
+    });
+    window.addEventListener("mouseup", () => this.release());
     body.addEventListener("keydown", (event) => {
       if (!this.doc) {
         return;
       }
-      const next = navigate(this.active, event, {
-        rows: this.total,
-        columns: this.doc.columns.length,
-        pageRows: Math.max(1, Math.floor(this.visible())),
-      });
+      const size = this.size();
+      const extended = extend(this.selection, event, size);
+      if (extended) {
+        event.preventDefault();
+        this.select(extended);
+        this.reveal(extended.end);
+        return;
+      }
+      const next = navigate(this.active, event, size);
       if (next) {
         event.preventDefault();
         this.activate(next);

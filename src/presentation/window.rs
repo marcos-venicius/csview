@@ -8,6 +8,7 @@
 //! decided without a window belongs in a tested module instead.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -21,12 +22,14 @@ use wry::http::Response as HttpResponse;
 use wry::{DragDropEvent, WebView, WebViewBuilder};
 
 use super::choices::TypeChoice;
+use super::clipboard::Ownership;
 use super::drop::{self, Dropped};
 use super::filters::{self, FilterRequest, Problem};
 use super::finds::FindRequest;
 use super::i18n::{self, Strings};
 use super::ipc::{self, Message, View};
 use super::protocol::{self, SCHEME};
+use super::selections::RangeRequest;
 use super::sheet::{self, Sheet, Waiting};
 use super::sorts::SortRequest;
 use super::view;
@@ -96,6 +99,8 @@ enum UserEvent {
     Dragging(bool),
     /// Files were dropped on the window.
     Dropped(Vec<PathBuf>),
+    /// Another program took the clipboard over from cells copied here.
+    ClipboardReleased,
 }
 
 /// Opens the window and runs until it is closed.
@@ -124,7 +129,10 @@ pub fn run(launch: Launch) -> Result<(), String> {
 
     let mut app = App {
         window,
-        webview,
+        webview: Some(webview),
+        proxy: proxy.clone(),
+        clipboard: Rc::default(),
+        lingering: false,
         strings,
         command_line: FileOptions::from_overrides(launch.overrides),
         pending: launch.files,
@@ -151,7 +159,16 @@ pub fn run(launch: Launch) -> Result<(), String> {
                 ..
             } => {
                 app.remember_window();
-                *control_flow = ControlFlow::Exit;
+                if app.close() {
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
+            // The last thing a window closed with cells on the clipboard was
+            // waiting for. See `App::close`.
+            Event::UserEvent(UserEvent::ClipboardReleased) => {
+                if app.lingering {
+                    *control_flow = ControlFlow::Exit;
+                }
             }
             Event::UserEvent(UserEvent::Page(message)) => app.message(message),
             Event::UserEvent(UserEvent::Reveal) => app.reveal(),
@@ -174,7 +191,14 @@ pub fn run(launch: Launch) -> Result<(), String> {
 /// The window and what it shows.
 struct App {
     window: Window,
-    webview: WebView,
+    /// The page, until the window closes with cells on the clipboard.
+    webview: Option<WebView>,
+    /// For what happens outside the event loop, such as the clipboard.
+    proxy: EventLoopProxy<UserEvent>,
+    /// Which copy from here is on the clipboard (see clipboard.rs).
+    clipboard: Rc<Ownership>,
+    /// Whether the window has closed, and only the clipboard is left.
+    lingering: bool,
     strings: Strings,
     /// How the command line said to read files.
     command_line: FileOptions,
@@ -226,6 +250,13 @@ impl App {
                 step,
             } => self.find_step(tab, Place { position, column }, step.into()),
             Message::GoToRow { tab, row } => self.go_to_row(tab, row),
+            Message::Select { tab, id, range } => self.select(tab, id, range),
+            Message::Copy { tab, range } => self.copy(tab, range),
+            Message::CancelCopy { tab } => {
+                if let Some(sheet) = self.sheet(tab) {
+                    sheet.cancel_copy();
+                }
+            }
             Message::Open { path } => {
                 self.open_all(&[path]);
             }
@@ -315,7 +346,9 @@ impl App {
         }
         self.window.set_visible(true);
         // The keyboard goes to the page from the start, not after a click.
-        self.webview.focus().ok();
+        if let Some(webview) = &self.webview {
+            webview.focus().ok();
+        }
     }
 
     /// Keeps the window's size for next time. Called as the window closes;
@@ -587,11 +620,23 @@ impl App {
         };
         let description = sheet.update();
         let values = sheet.update_values();
+        let selection = sheet.update_selection();
+        let copied = sheet.take_copied();
+        let copying = sheet.update_copy();
         if let Some(description) = description {
             self.script(&format!("window.csview.document({id}, {description})"));
         }
         if let Some(values) = values {
             self.script(&format!("window.csview.values({id}, {values})"));
+        }
+        if let Some(selection) = selection {
+            self.script(&format!("window.csview.measured({id}, {selection})"));
+        }
+        if let Some(copying) = copying {
+            self.script(&format!("window.csview.copying({id}, {copying})"));
+        }
+        if let Some((text, rows)) = copied {
+            self.copied(id, text, rows);
         }
         for (first, count) in self.waiting.take() {
             self.rows(id, first, count);
@@ -668,6 +713,74 @@ impl App {
         ));
     }
 
+    /// Counts and sums the cells selected in tab `tab`, or forgets them.
+    fn select(&mut self, tab: u64, id: u64, range: Option<RangeRequest>) {
+        let language = self.settings.language_or(self.system_language);
+        if let Some(sheet) = self.sheet(tab) {
+            sheet.select(id, range.map(Into::into), language);
+            self.tick();
+        }
+    }
+
+    /// Copies the cells selected in tab `tab`: at once when they are few,
+    /// otherwise once the copy in the background is done (see `tick`).
+    fn copy(&mut self, tab: u64, range: RangeRequest) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        match sheet.copy(range.into()) {
+            Some((text, rows)) => self.copied(tab, text, rows),
+            None => self.tick(),
+        }
+    }
+
+    /// Puts `text`, `rows` rows copied in tab `tab`, on the clipboard, and
+    /// tells the page.
+    fn copied(&self, tab: u64, text: String, rows: usize) {
+        self.put_on_clipboard(text);
+        self.script(&format!("window.csview.copied({tab}, {rows})"));
+    }
+
+    /// Puts `text` on the clipboard from here, so that the window can tell
+    /// when another program takes it over (see clipboard.rs).
+    fn put_on_clipboard(&self, text: String) {
+        use gtk::gdk;
+
+        let copy = self.clipboard.claim();
+        let guard = Released {
+            ownership: Rc::clone(&self.clipboard),
+            copy,
+            proxy: self.proxy.clone(),
+        };
+        let targets: Vec<_> = ["UTF8_STRING", "text/plain;charset=utf-8", "STRING", "TEXT"]
+            .into_iter()
+            .map(|target| gtk::TargetEntry::new(target, gtk::TargetFlags::empty(), 0))
+            .collect();
+        let clipboard = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
+        clipboard.set_with_data(&targets, move |_, selection, _| {
+            // Held here only to be dropped along with the closure, which GTK
+            // does when the clipboard stops being csview's.
+            let _ = &guard;
+            selection.set_text(&text);
+        });
+    }
+
+    /// Whether the process ends as the window closes. Not while cells
+    /// copied from here are still on the clipboard: on Wayland they would
+    /// go with the process (see clipboard.rs). Then the window hides and
+    /// the page goes, and what is left serves the cells until another
+    /// program takes the clipboard over.
+    fn close(&mut self) -> bool {
+        if !self.clipboard.holding() {
+            return true;
+        }
+        self.lingering = true;
+        self.window.set_visible(false);
+        self.webview = None;
+        self.tabs = Tabs::new();
+        false
+    }
+
     /// Counts the values of a column of tab `tab` for its menu, or stops.
     fn count_values(&mut self, tab: u64, column: Option<usize>) {
         let language = self.settings.language_or(self.system_language);
@@ -741,7 +854,25 @@ impl App {
 
     /// Runs `script` in the page.
     fn script(&self, script: &str) {
-        self.webview.evaluate_script(script).ok();
+        if let Some(webview) = &self.webview {
+            webview.evaluate_script(script).ok();
+        }
+    }
+}
+
+/// Dropped by GTK, along with the closure that holds it, when a copy leaves
+/// the clipboard: tells the event loop when that was the newest one.
+struct Released {
+    ownership: Rc<Ownership>,
+    copy: u64,
+    proxy: EventLoopProxy<UserEvent>,
+}
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        if self.ownership.release(self.copy) {
+            self.proxy.send_event(UserEvent::ClipboardReleased).ok();
+        }
     }
 }
 

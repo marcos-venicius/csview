@@ -100,3 +100,18 @@ export function ensureColumnVisible(offsets, column, left, width) {
   // the screen.
   return Math.min(offsets[column], Math.max(left, offsets[column + 1] - width));
 }
+
+/**
+ * The row at `y` pixels below the top of the viewport, kept within the
+ * rows there are, as a drag that leaves the grid still points at one.
+ */
+export function rowAt(top, y, total) {
+  return Math.min(Math.max(Math.floor(top + y / ROW_HEIGHT), 0), Math.max(total - 1, 0));
+}
+
+/** The column at `x` pixels from the left edge of all columns, likewise kept. */
+export function columnAt(offsets, x) {
+  const columns = offsets.length - 1;
+  const found = offsets.slice(1).findIndex((end) => end > x);
+  return found === -1 ? Math.max(columns - 1, 0) : found;
+}

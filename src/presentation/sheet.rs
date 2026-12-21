@@ -17,16 +17,27 @@ use crate::application::document::{ColumnProfile, Document, Progress};
 use crate::application::filtering::{FilterProgress, Filtering};
 use crate::application::finding::{FindProgress, Finding, Shown};
 use crate::application::options::FileOptions;
+use crate::application::selecting::{
+    Copied, Copying, Measuring, Numbers, Range, SelectionProgress, cells_in, tally_row,
+};
 use crate::application::settings::Language;
 use crate::application::sorting::{SortProgress, Sorting};
 use crate::application::tabs::Tabs;
+use crate::domain::collate::Collation;
 use crate::domain::filter::Matcher;
 use crate::domain::find::{Finder, Found, Hits, Place, Step};
+use crate::domain::tally::Tally;
+use crate::domain::tsv::Tsv;
 use crate::domain::types::ColumnType;
 
 /// The most row requests kept waiting for indexing. The grid only asks for
 /// what is on screen and just below it, so older ones are no longer wanted.
 pub const MAX_WAITING: usize = 16;
+
+/// The most rows of a selection counted or copied at once, from the rows
+/// shown; more are read in the background, in the file's order, which is
+/// the one fast way through a large file whatever the order shown.
+pub const AT_ONCE: usize = 10_000;
 
 /// One open file.
 #[derive(Debug)]
@@ -77,6 +88,38 @@ pub struct Sheet {
     counting: Option<Counting>,
     /// How far the count had got when the page was last told.
     counted: Option<CountProgress>,
+    /// The count and the sum of the cells selected, while more than one is.
+    measure: Option<Measure>,
+    /// What the page was last told of them: the selection's number, how
+    /// far the count had got, and the count once done.
+    measure_told: Option<(u64, SelectionProgress, Option<Tally>)>,
+    /// A copy of the cells selected, while it is being written.
+    copying: Option<Copying>,
+    /// How far the copy had got when the page was last told.
+    copy_told: Option<SelectionProgress>,
+}
+
+/// The count and the sum of a selection.
+#[derive(Debug)]
+struct Measure {
+    /// The page's number for the selection.
+    id: u64,
+    /// The cells.
+    range: Range,
+    /// How each column's numbers are written, when it holds numbers.
+    numbers: Numbers,
+    /// The interface's language, for columns written either way.
+    language: Language,
+    /// Which change of filter or sort the selection is in.
+    generation: u64,
+    /// The count, or the work towards it.
+    state: Measured,
+}
+
+#[derive(Debug)]
+enum Measured {
+    Done(Tally),
+    Running(Measuring),
 }
 
 /// What the page was told of the sheet.
@@ -130,6 +173,10 @@ impl Sheet {
             revision: 0,
             counting: None,
             counted: None,
+            measure: None,
+            measure_told: None,
+            copying: None,
+            copy_told: None,
         }
     }
 
@@ -220,9 +267,9 @@ impl Sheet {
         choices::effective(self.document.profiles(), &self.choices)
     }
 
-    /// Whether indexing, the column scan, the filter, the search or a count
-    /// of values is still going on, as far as the page was told, or a sort
-    /// is to come.
+    /// Whether indexing, the column scan, the filter, the search, a count
+    /// of values or the count of the selection is still going on, as far as
+    /// the page was told, or a sort or a copy is to come.
     #[must_use]
     pub fn working(&self) -> bool {
         self.sent.is_some_and(|sent| {
@@ -233,6 +280,11 @@ impl Sheet {
         }) || self.counted.is_some_and(|counted| !counted.complete)
             || self.sorting.is_some()
             || self.sort_waits
+            || self.measure.is_some()
+                && !self
+                    .measure_told
+                    .is_some_and(|(_, progress, _)| progress.complete)
+            || self.copying.is_some()
     }
 
     /// Sorts the rows by `requests`, in priority order, or puts them back in
@@ -278,11 +330,7 @@ impl Sheet {
         let Some(finder) = &self.finder else {
             return;
         };
-        let shown = Shown {
-            matcher: self.matcher.clone(),
-            order: self.sorted.as_ref().and_then(Sorting::shared_order),
-        };
-        self.finding = Some(self.document.find(shown, finder.clone()));
+        self.finding = Some(self.document.find(self.shown(), finder.clone()));
     }
 
     /// The match `step` goes to from `from`, once the search is done.
@@ -316,6 +364,173 @@ impl Sheet {
             return filter.at_or_after(row);
         }
         (row < self.document.progress().rows).then_some((row, row))
+    }
+
+    /// The rows shown, as a background job walks them.
+    fn shown(&self) -> Shown {
+        Shown {
+            matcher: self.matcher.clone(),
+            order: self.sorted.as_ref().and_then(Sorting::shared_order),
+        }
+    }
+
+    /// How many rows are shown, once that is known.
+    fn shown_count(&self) -> Option<usize> {
+        if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
+            return Some(order.len());
+        }
+        if let Some(filter) = &self.filter {
+            let progress = filter.progress();
+            return progress.complete.then_some(progress.found);
+        }
+        let progress = self.document.progress();
+        progress.complete.then_some(progress.rows)
+    }
+
+    /// How each column's numbers are written, for the columns that hold
+    /// numbers, those written either way as `language` writes them.
+    fn numbers(&self, language: Language) -> Numbers {
+        self.profiles()
+            .unwrap_or_default()
+            .iter()
+            .map(|profile| match choices::collation(profile.kind, language) {
+                Collation::Number(separators) => Some(separators),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The rows of `range`, when there are few enough to read at once and
+    /// they can be read now.
+    fn rows_at_once(&self, range: &Range) -> Option<Rows> {
+        let end = match range.last_row {
+            Some(last) => last.checked_add(1)?,
+            None => self.shown_count()?,
+        };
+        let count = end.saturating_sub(range.first_row);
+        if count > AT_ONCE {
+            return None;
+        }
+        self.shown_rows(range.first_row, count)
+    }
+
+    /// Counts and sums the cells of `range`, the selection the page numbers
+    /// `id` (FR-56), or forgets the selection with `None`.
+    pub fn select(&mut self, id: u64, range: Option<Range>, language: Language) {
+        self.measure = None;
+        self.measure_told = None;
+        self.measure =
+            range.map(|range| self.measuring(id, range, self.numbers(language), language));
+    }
+
+    fn measuring(&self, id: u64, range: Range, numbers: Numbers, language: Language) -> Measure {
+        let state = match self.rows_at_once(&range) {
+            Some(rows) => {
+                let mut tally = Tally::default();
+                for row in &rows.cells {
+                    tally_row(
+                        &mut tally,
+                        row.iter().map(String::as_bytes),
+                        &range,
+                        &numbers,
+                    );
+                }
+                Measured::Done(tally)
+            }
+            None => Measured::Running(self.document.measure(self.shown(), range, numbers.clone())),
+        };
+        Measure {
+            id,
+            range,
+            numbers,
+            language,
+            generation: self.generation,
+            state,
+        }
+    }
+
+    /// The count and the sum of the selection, when they moved on since the
+    /// page was last told, as [`view::selection`] makes them. Counted again
+    /// when the columns' types change; forgotten when the rows shown do.
+    pub fn update_selection(&mut self) -> Option<Value> {
+        let measure = self.measure.as_ref()?;
+        if measure.generation != self.generation {
+            self.measure = None;
+            return None;
+        }
+        let numbers = self.numbers(measure.language);
+        if numbers != measure.numbers {
+            let (id, range, language) = (measure.id, measure.range, measure.language);
+            self.measure = Some(self.measuring(id, range, numbers, language));
+        }
+        let measure = self.measure.as_ref()?;
+        let (progress, tally) = match &measure.state {
+            Measured::Done(tally) => (
+                SelectionProgress {
+                    scanned: 0,
+                    complete: true,
+                },
+                Some(*tally),
+            ),
+            Measured::Running(measuring) => (measuring.progress(), measuring.tally()),
+        };
+        let told = (measure.id, progress, tally);
+        if self.measure_told == Some(told) {
+            return None;
+        }
+        self.measure_told = Some(told);
+        Some(view::selection(
+            measure.id,
+            &progress,
+            self.document.progress().bytes_total,
+            tally.as_ref(),
+        ))
+    }
+
+    /// Copies the cells of `range` as TSV (FR-44): the text and its rows
+    /// when there are few enough to copy at once; otherwise the copy goes on
+    /// in the background, and [`Sheet::take_copied`] gives it once done. A
+    /// copy still going on stops.
+    pub fn copy(&mut self, range: Range) -> Option<Copied> {
+        self.cancel_copy();
+        if let Some(rows) = self.rows_at_once(&range) {
+            let mut tsv = Tsv::default();
+            for row in &rows.cells {
+                tsv.push_row(cells_in(row, &range));
+            }
+            let rows = tsv.rows();
+            return Some((tsv.into_text(), rows));
+        }
+        self.copying = Some(self.document.copy(self.shown(), range));
+        None
+    }
+
+    /// How far the copy has got, when that moved on since the page was last
+    /// told, as [`view::copying`] makes it.
+    pub fn update_copy(&mut self) -> Option<Value> {
+        let progress = self.copying.as_ref()?.progress();
+        if self.copy_told == Some(progress) {
+            return None;
+        }
+        self.copy_told = Some(progress);
+        Some(view::copying(
+            &progress,
+            self.document.progress().bytes_total,
+        ))
+    }
+
+    /// The copy going on in the background, once written: only the first
+    /// call gets it.
+    pub fn take_copied(&mut self) -> Option<Copied> {
+        let copied = self.copying.as_ref()?.take()?;
+        self.cancel_copy();
+        Some(copied)
+    }
+
+    /// Stops the copy going on, if there is one.
+    pub fn cancel_copy(&mut self) {
+        self.copying = None;
+        self.copy_told = None;
     }
 
     /// Starts the sort over the rows the filter keeps, or waits for the
@@ -1117,6 +1332,182 @@ mod tests {
         assert!(sheet.working(), "the page has not heard the search is done");
         assert!(sheet.update().is_some());
         assert!(!sheet.working());
+    }
+
+    fn block(rows: (usize, Option<usize>), columns: (usize, usize)) -> Range {
+        Range {
+            first_row: rows.0,
+            last_row: rows.1,
+            first_column: columns.0,
+            last_column: columns.1,
+        }
+    }
+
+    /// Waits for the count of the selection, and gives what the page is
+    /// then told.
+    fn measured(sheet: &mut Sheet) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(told) = sheet.update_selection()
+                && !told["count"].is_null()
+            {
+                return told;
+            }
+            assert!(Instant::now() < deadline, "the count never finished");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn at_once(sheet: &Sheet) -> bool {
+        matches!(
+            sheet.measure.as_ref().map(|measure| &measure.state),
+            Some(Measured::Done(_))
+        )
+    }
+
+    #[test]
+    fn counts_and_sums_the_selection() {
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"id,city,v\n1,Rio,2.5\n2,,3\n3,Belem,\n");
+        indexed(&sheet);
+        assert_eq!(sheet.update_selection(), None, "nothing selected");
+        sheet.select(4, Some(block((0, Some(1)), (0, 2))), EnUs);
+        assert!(sheet.working(), "the page has not been told");
+        assert_eq!(
+            sheet.update_selection(),
+            Some(json!({ "id": 4, "percent": 100, "count": 5, "sum": "8.5" }))
+        );
+        assert!(!sheet.working());
+        assert_eq!(sheet.update_selection(), None, "nothing new");
+
+        // Text only: a count, and no sum.
+        sheet.select(5, Some(block((0, None), (1, 1))), EnUs);
+        assert_eq!(
+            sheet.update_selection(),
+            Some(json!({ "id": 5, "percent": 100, "count": 2, "sum": null }))
+        );
+        sheet.select(6, None, EnUs);
+        assert_eq!(sheet.update_selection(), None);
+        assert!(!sheet.working());
+    }
+
+    #[test]
+    fn counts_a_large_selection_in_the_background() {
+        use crate::application::settings::Language::EnUs;
+        let text = format!("n\n{}", "1\n".repeat(AT_ONCE + 1));
+        let mut sheet = sheet("a.csv", text.as_bytes());
+        indexed(&sheet);
+        sheet.select(1, Some(block((0, Some(AT_ONCE - 1)), (0, 0))), EnUs);
+        assert!(at_once(&sheet));
+        sheet.select(2, Some(block((1, None), (0, 0))), EnUs);
+        assert!(at_once(&sheet), "to the end, as many rows");
+        sheet.select(3, Some(block((0, Some(AT_ONCE)), (0, 0))), EnUs);
+        assert!(!at_once(&sheet));
+        sheet.select(4, Some(block((0, None), (0, 0))), EnUs);
+        assert!(!at_once(&sheet));
+        assert!(sheet.working());
+        let told = measured(&mut sheet);
+        assert_eq!(told["id"], 4);
+        assert_eq!(told["percent"], 100);
+        assert_eq!(told["count"], AT_ONCE + 1);
+        assert_eq!(told["sum"], (AT_ONCE + 1).to_string());
+        assert!(!sheet.working());
+        // Past the end, nothing.
+        sheet.select(5, Some(block((usize::MAX, Some(usize::MAX)), (0, 0))), EnUs);
+        assert_eq!(measured(&mut sheet)["count"], 0);
+    }
+
+    #[test]
+    fn the_selection_follows_the_rows_shown() {
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n2,SP\n3,Rio\n");
+        indexed(&sheet);
+        sheet.set_sort(sort_by(0, "descending"), EnUs);
+        sorted(&mut sheet);
+        sheet.select(1, Some(block((0, None), (0, 0))), EnUs);
+        assert!(at_once(&sheet), "the order tells how many rows");
+        assert_eq!(measured(&mut sheet)["sum"], "6");
+        // Another filter: other rows, so the selection is gone.
+        let rio = json!([{ "column": 1, "rule": { "kind": "values", "values": ["Rio"], "blanks": false } }]);
+        sheet.apply(requests(rio), EnUs).unwrap();
+        sheet.update();
+        assert_eq!(sheet.update_selection(), None);
+        assert!(sheet.measure.is_none());
+        filtered_if_any(&sheet);
+        sheet.select(2, Some(block((0, None), (0, 0))), EnUs);
+        assert!(at_once(&sheet), "the filter tells how many rows");
+        assert_eq!(measured(&mut sheet)["sum"], "4");
+    }
+
+    #[test]
+    fn a_new_type_counts_the_selection_again() {
+        use super::super::choices::KindRequest;
+        use super::super::filters::FormatRequest;
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"n\n1\n2\n");
+        indexed(&sheet);
+        sheet.select(1, Some(block((0, None), (0, 0))), EnUs);
+        assert_eq!(measured(&mut sheet)["sum"], "3");
+        let text = TypeChoice {
+            kind: KindRequest::Text,
+            format: FormatRequest::Brazilian,
+        };
+        sheet.choose_type(0, Some(text), EnUs).unwrap();
+        let told = measured(&mut sheet);
+        assert_eq!(
+            (told["count"].clone(), told["sum"].clone()),
+            (json!(2), json!(null))
+        );
+    }
+
+    #[test]
+    fn copies_the_selection() {
+        let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n2,\"S\xc3\xa3o\nPaulo\"\n");
+        indexed(&sheet);
+        assert_eq!(
+            sheet.copy(block((0, None), (0, 1))),
+            Some(("1\tRio\n2\t\"São\nPaulo\"".to_owned(), 2))
+        );
+        assert_eq!(
+            sheet.copy(block((1, Some(1)), (1, 2))),
+            Some(("\"São\nPaulo\"\t".to_owned(), 1))
+        );
+        assert!(!sheet.working());
+        assert_eq!(sheet.take_copied(), None);
+        assert_eq!(sheet.update_copy(), None);
+    }
+
+    #[test]
+    fn copies_a_large_selection_in_the_background() {
+        let text = format!("n\n{}", "7\n".repeat(AT_ONCE + 1));
+        let mut sheet = sheet("a.csv", text.as_bytes());
+        indexed(&sheet);
+        assert_eq!(sheet.copy(block((0, None), (0, 0))), None);
+        assert!(sheet.working());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sheet.copying.as_ref().unwrap().progress().complete {
+            assert!(Instant::now() < deadline, "the copy never finished");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(sheet.update_copy(), Some(json!({ "percent": 100 })));
+        assert_eq!(sheet.update_copy(), None, "nothing new");
+        let (copied, rows) = sheet.take_copied().unwrap();
+        assert_eq!(rows, AT_ONCE + 1);
+        assert_eq!(copied, vec!["7"; AT_ONCE + 1].join("\n"));
+        assert!(!sheet.working());
+        assert_eq!(sheet.take_copied(), None);
+
+        // Stopped: nothing comes of it.
+        assert_eq!(sheet.copy(block((0, None), (0, 0))), None);
+        assert!(sheet.update_copy().is_some());
+        sheet.cancel_copy();
+        assert!(!sheet.working());
+        assert_eq!(sheet.update_copy(), None);
+        assert_eq!(sheet.take_copied(), None);
+        // A copy at once stops the one going on.
+        assert_eq!(sheet.copy(block((0, None), (0, 0))), None);
+        assert!(sheet.copy(block((0, Some(0)), (0, 0))).is_some());
+        assert!(sheet.copying.is_none());
     }
 
     fn place(position: usize, column: usize) -> Place {

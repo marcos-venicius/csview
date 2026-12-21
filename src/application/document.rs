@@ -13,6 +13,7 @@ use super::filtering::Filtering;
 use super::finding::{Finding, Shown};
 use super::ports::ByteSource;
 use super::scan::{Scan, Step};
+use super::selecting::{Copying, Measuring, Numbers, Range};
 use super::sorting::Sorting;
 use crate::domain::detect::{Overrides, SAMPLE_LEN, detect, looks_binary};
 use crate::domain::dialect::Dialect;
@@ -233,6 +234,25 @@ impl Document {
     #[must_use]
     pub fn find(&self, shown: Shown, finder: Finder) -> Finding {
         Finding::start(Arc::clone(&self.source), self.dialect, shown, finder)
+    }
+
+    /// Starts counting and summing the cells of `range` in the rows `shown`,
+    /// their numbers as `numbers` says.
+    #[must_use]
+    pub fn measure(&self, shown: Shown, range: Range, numbers: Numbers) -> Measuring {
+        Measuring::start(
+            Arc::clone(&self.source),
+            self.dialect,
+            shown,
+            range,
+            numbers,
+        )
+    }
+
+    /// Starts writing the cells of `range` in the rows `shown` as TSV.
+    #[must_use]
+    pub fn copy(&self, shown: Shown, range: Range) -> Copying {
+        Copying::start(Arc::clone(&self.source), self.dialect, shown, range)
     }
 
     /// Starts putting the rows that pass `matcher` (every row, without

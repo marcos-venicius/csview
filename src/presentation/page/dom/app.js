@@ -2,11 +2,13 @@
 // does. Kept thin on purpose (CLAUDE.md, "Architecture"): anything that can
 // be decided without the DOM lives in ../lib/, where it is tested.
 
-import { numberFormat } from "../lib/format.js";
+import { fileSize, numberFormat } from "../lib/format.js";
 import { translator } from "../lib/i18n.js";
-import { matches, tooltip } from "../lib/keys.js";
+import { keyOf, matches, tooltip } from "../lib/keys.js";
+import { CONFIRM_ABOVE, cellCount, copySize, rangeOf, sumFormat } from "../lib/selection.js";
 import { cycle } from "../lib/tabs.js";
 import { ColumnMenu } from "./columnmenu.js";
+import { CopyConfirm } from "./copyconfirm.js";
 import { FileOptionsPanel } from "./fileoptions.js";
 import { FindBar } from "./findbar.js";
 import { GoToRow } from "./gotorow.js";
@@ -29,7 +31,8 @@ function send(message) {
   window.ipc.postMessage(JSON.stringify(message));
 }
 
-const grid = new Grid(t, numberFormat(document.documentElement.lang), send);
+const language = () => document.documentElement.lang;
+const grid = new Grid(t, numberFormat(language()), sumFormat(language()), send);
 const strip = new TabStrip(t, send, () => grid.flush());
 const settings = new SettingsScreen(send);
 const help = new HelpScreen();
@@ -39,6 +42,7 @@ const fileOptions = new FileOptionsPanel(send);
 const sortBar = new SortBar(t, send);
 const findBar = new FindBar(t, grid, send);
 const goTo = new GoToRow(t, grid, send);
+const copyConfirm = new CopyConfirm();
 help.draw(t, shortcutList);
 grid.openMenu = (column, header) => {
   settings.hide();
@@ -49,6 +53,40 @@ grid.openMenu = (column, header) => {
 /** The id of the tab on screen: replies for any other are stale. */
 let shown = 0;
 
+/**
+ * The copy asked of Rust: its tab, how many columns it has, to count its
+ * cells, and whether it goes on in the background, which Esc stops.
+ */
+let copying = null;
+
+function notice(text) {
+  document.getElementById("status-notice").textContent = text;
+}
+
+/** Copies the selection, asking first when it is very large (FR-44). */
+function copySelection() {
+  if (!grid.doc) {
+    return;
+  }
+  const selected = grid.selected();
+  const tab = shown;
+  const go = () => {
+    copying = { tab, columns: selected.right - selected.left + 1, running: false };
+    send({ type: "copy", tab, range: rangeOf(selected) });
+  };
+  const cells = cellCount(selected);
+  if (cells <= CONFIRM_ABOVE) {
+    go();
+    return;
+  }
+  const size = fileSize(t, language(), copySize(grid.doc, selected, grid.total));
+  copyConfirm.ask(
+    t("copy.confirm_title", { cells: grid.count(cells) }),
+    t("copy.confirm_text", { size }),
+    go,
+  );
+}
+
 /** What each action does, for the actions the page handles so far. */
 const actions = {
   open: () => send({ type: "pick" }),
@@ -57,6 +95,11 @@ const actions = {
   next_tab: () => strip.select(cycle(strip.active, strip.list.length, 1)),
   previous_tab: () => strip.select(cycle(strip.active, strip.list.length, -1)),
   column_menu: () => grid.openActiveMenu(),
+  select_row: () => grid.selectRows(),
+  select_column: () => grid.selectColumns(),
+  select_all: () => grid.selectAll(),
+  clear_selection: () => grid.collapse(),
+  copy: copySelection,
   find: () => {
     if (grid.doc) {
       menu.hide();
@@ -97,6 +140,14 @@ const actions = {
 
 /** What still works while a modal screen is open: opening the other one. */
 const overModal = new Set(["settings", "help"]);
+
+/** What acts on the grid's cells, and leaves a text field's keys alone. */
+const onCells = new Set(["select_row", "select_column", "select_all", "clear_selection", "copy"]);
+
+/** Whether `element` takes typing, so that its own keys come first. */
+function typing(element) {
+  return element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+}
 
 /** The start screen, for a tab with no file. */
 function showStart() {
@@ -151,9 +202,20 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  const modal =
+    settings.open || help.open || menu.open || fileOptions.open || goTo.open || copyConfirm.open;
+  if (copying?.running && keyOf(event) === "Escape" && !modal) {
+    event.preventDefault();
+    send({ type: "cancel-copy", tab: copying.tab });
+    copying = null;
+    notice(t("copy.cancelled"));
+    return;
+  }
   for (const [action, run] of Object.entries(actions)) {
-    const modal = settings.open || help.open || menu.open || fileOptions.open || goTo.open;
     if (modal && !overModal.has(action)) {
+      continue;
+    }
+    if (onCells.has(action) && typing(document.activeElement)) {
       continue;
     }
     if ((shortcuts[action] ?? []).some((combo) => matches(event, combo))) {
@@ -178,12 +240,13 @@ window.csview = {
     menu.hide();
     fileOptions.hide();
     goTo.hide();
+    copyConfirm.hide();
     // The search was in the tab left: it stops there.
     findBar.hide();
     shown = tab.id;
     grid.reset(tab.id, tab.view);
     if (tab.file) {
-      document.getElementById("status-notice").textContent = "";
+      notice("");
     } else {
       showStart();
     }
@@ -197,6 +260,29 @@ window.csview = {
       document.getElementById("find-button").disabled = false;
       sortBar.draw(tab, doc);
       findBar.update(tab, doc);
+    }
+  },
+  /** The count and the sum of the selection (presentation/view.rs). */
+  measured(tab, measured) {
+    if (tab === shown) {
+      grid.setMeasured(measured);
+    }
+  },
+  /** How far a copy in the background has got. */
+  copying(tab, progress) {
+    if (copying && tab === copying.tab) {
+      copying.running = true;
+      if (tab === shown) {
+        notice(t("copy.copying", { percent: progress.percent }));
+      }
+    }
+  },
+  /** The copy is on the clipboard: `rows` rows. */
+  copied(tab, rows) {
+    if (copying && tab === copying.tab) {
+      const cells = rows * copying.columns;
+      copying = null;
+      notice(t(cells === 1 ? "copy.done_one" : "copy.done", { cells: grid.count(cells) }));
     }
   },
   /** The count of a column's values, for its menu (presentation/view.rs). */
@@ -223,7 +309,7 @@ window.csview = {
   },
   /** Something failed: say so in the status bar, until the next file. */
   failed(message) {
-    document.getElementById("status-notice").textContent = message;
+    notice(message);
   },
   /** The recent files, for the start screen (presentation/view.rs). */
   recent(list) {
@@ -246,9 +332,11 @@ window.csview = {
     menu.hide();
     fileOptions.hide();
     goTo.hide();
+    copyConfirm.hide();
     current = translator(texts);
     document.documentElement.lang = tag;
     grid.count = numberFormat(tag);
+    grid.sum = sumFormat(tag);
     translate();
     strip.render();
     help.draw(t, shortcutList);

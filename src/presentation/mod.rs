@@ -4,12 +4,14 @@
 
 pub mod choices;
 pub mod cli;
+pub mod clipboard;
 pub mod drop;
 pub mod filters;
 pub mod finds;
 pub mod i18n;
 pub mod ipc;
 pub mod protocol;
+pub mod selections;
 pub mod sheet;
 pub mod shortcuts;
 pub mod sorts;

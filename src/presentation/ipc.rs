@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::choices::TypeChoice;
 use super::filters::FilterRequest;
 use super::finds::{FindRequest, StepRequest};
+use super::selections::RangeRequest;
 use super::sorts::SortRequest;
 use crate::application::options::FileOptions;
 use crate::application::settings::{Language, Theme};
@@ -107,6 +108,29 @@ pub enum Message {
         tab: u64,
         /// The row.
         row: usize,
+    },
+    /// Count and sum the cells `range` selects in tab `tab`, the selection
+    /// the page numbers `id`, or forget the selection with none.
+    Select {
+        /// The tab's id.
+        tab: u64,
+        /// The page's number for the selection, which the count comes back
+        /// with.
+        id: u64,
+        /// The cells.
+        range: Option<RangeRequest>,
+    },
+    /// Copy the cells `range` selects in tab `tab` as TSV.
+    Copy {
+        /// The tab's id.
+        tab: u64,
+        /// The cells.
+        range: RangeRequest,
+    },
+    /// Stop the copy going on in tab `tab`.
+    CancelCopy {
+        /// The tab's id.
+        tab: u64,
     },
     /// Sort the rows of tab `tab` by `sort`, in priority order; none puts
     /// them back in the file's order.
@@ -271,6 +295,43 @@ mod tests {
         assert_eq!(
             decode(r#"{"type":"go-to-row","tab":1,"row":41}"#),
             Some(Message::GoToRow { tab: 1, row: 41 })
+        );
+    }
+
+    #[test]
+    fn decodes_the_selection() {
+        let range = RangeRequest {
+            first_row: 1,
+            last_row: None,
+            first_column: 0,
+            last_column: 2,
+        };
+        let json = r#"{"firstRow":1,"lastRow":null,"firstColumn":0,"lastColumn":2}"#;
+        assert_eq!(
+            decode(&format!(
+                r#"{{"type":"select","tab":3,"id":7,"range":{json}}}"#
+            )),
+            Some(Message::Select {
+                tab: 3,
+                id: 7,
+                range: Some(range)
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"select","tab":3,"id":8,"range":null}"#),
+            Some(Message::Select {
+                tab: 3,
+                id: 8,
+                range: None
+            })
+        );
+        assert_eq!(
+            decode(&format!(r#"{{"type":"copy","tab":3,"range":{json}}}"#)),
+            Some(Message::Copy { tab: 3, range })
+        );
+        assert_eq!(
+            decode(r#"{"type":"cancel-copy","tab":3}"#),
+            Some(Message::CancelCopy { tab: 3 })
         );
     }
 

@@ -138,6 +138,9 @@ body {
   color: var(--fg);
   font-family: var(--sans);
   overflow: hidden;
+  /* WebKitGTK honours only the prefixed name: without it a drag over the
+     grid selects text as well as cells. */
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -541,6 +544,7 @@ kbd {
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  -webkit-user-select: text;
   user-select: text;
 }
 
@@ -632,6 +636,11 @@ kbd {
 }
 
 /* A cell that holds what is looked for (FR-31). */
+/* The block selected, past the active cell alone (FR-43). */
+.cell.selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 .cell.found {
   background: color-mix(in srgb, var(--warning) 26%, transparent);
 }
@@ -728,6 +737,13 @@ kbd {
 .number.active {
   color: var(--fg);
   font-weight: 600;
+}
+
+/* The rows and the columns that hold the selection. */
+.number.selected,
+.title.selected {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--fg);
 }
 
 #vscroll {
@@ -1553,4 +1569,11 @@ body[data-dragging] #grid::after {
 
 .goto-error:empty {
   display: none;
+}
+
+/* What the copy confirmation says, between its title and its buttons. */
+.copy-confirm-text {
+  margin: 0;
+  padding: 0 20px 4px;
+  line-height: 1.5;
 }

@@ -205,5 +205,22 @@
   "goto.hint": "1 a {rows}",
   "goto.invalid": "Digite um número de linha de 1 a {rows}",
   "goto.hidden": "A linha {row} está escondida pelo filtro; mostrando a linha {shown}",
-  "goto.hidden_none": "A linha {row} está escondida pelo filtro, e as linhas depois dela também"
+  "goto.hidden_none": "A linha {row} está escondida pelo filtro, e as linhas depois dela também",
+  "action.extend": "Estender a seleção",
+  "action.select_row": "Selecionar linhas inteiras",
+  "action.select_column": "Selecionar colunas inteiras",
+  "action.select_all": "Selecionar tudo",
+  "action.copy": "Copiar a seleção",
+  "selection.counting": "Contando… {percent}%",
+  "selection.count": "Contagem: {count}",
+  "selection.sum": "Soma: {sum}",
+  "copy.confirm_title": "Copiar {cells} células?",
+  "copy.confirm_text": "São cerca de {size} de texto, e pode demorar. Esc interrompe a cópia.",
+  "copy.confirm": "Copiar",
+  "copy.cancel": "Cancelar",
+  "copy.copying": "Copiando… {percent}% (Esc interrompe)",
+  "copy.done": "{cells} células copiadas",
+  "copy.done_one": "1 célula copiada",
+  "copy.cancelled": "Cópia interrompida",
+  "action.clear_selection": "Limpar a seleção"
 }

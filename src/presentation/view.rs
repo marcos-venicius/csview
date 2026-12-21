@@ -14,10 +14,12 @@ use crate::application::filtering::FilterProgress;
 use crate::application::finding::FindProgress;
 use crate::application::options::FileOptions;
 use crate::application::recent::Recent;
+use crate::application::selecting::SelectionProgress;
 use crate::application::settings::{Language, Settings};
 use crate::application::sorting::SortProgress;
 use crate::domain::columns::{column_letters, column_titles};
 use crate::domain::dialect::{Dialect, Encoding};
+use crate::domain::tally::Tally;
 use crate::domain::types::{ColumnType, Convention};
 use crate::domain::values::ValueCounts;
 
@@ -101,6 +103,7 @@ pub fn document(description: &Description<'_>) -> Value {
         "columns": columns,
         "rows": progress.rows,
         "estimatedRows": progress.estimated_rows(),
+        "bytes": progress.bytes_total,
         "complete": progress.complete,
         "percent": percent(progress.bytes_scanned, progress.bytes_total, progress.complete),
         "profileComplete": progress.profile_complete,
@@ -167,6 +170,31 @@ pub fn values(
         "blanks": counts.map(|counts| counts.blanks),
         "tooMany": counts.map(|counts| counts.too_many),
     })
+}
+
+/// The count and the sum of the selection the page numbers `id` (FR-56):
+/// how far the count has got, and once done, how many cells are not blank
+/// and the sum of the numbers among them, written plainly ("-1234.5"), or
+/// `null` when there are none.
+#[must_use]
+pub fn selection(
+    id: u64,
+    progress: &SelectionProgress,
+    total: usize,
+    tally: Option<&Tally>,
+) -> Value {
+    json!({
+        "id": id,
+        "percent": percent(progress.scanned, total, progress.complete),
+        "count": tally.map(|tally| tally.count),
+        "sum": tally.and_then(|tally| tally.sum.text()),
+    })
+}
+
+/// How far a copy of the selection has got (FR-44).
+#[must_use]
+pub fn copying(progress: &SelectionProgress, total: usize) -> Value {
+    json!({ "percent": percent(progress.scanned, total, progress.complete) })
 }
 
 /// How much of the file a scan has looked at, from 0 to 100. 100 only once
@@ -304,6 +332,7 @@ mod tests {
                 ],
                 "rows": 10,
                 "estimatedRows": 40,
+                "bytes": 1000,
                 "complete": false,
                 "percent": 25,
                 "profileComplete": false,
