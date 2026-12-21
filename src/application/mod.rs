@@ -7,6 +7,7 @@
 
 pub mod counting;
 pub mod document;
+pub mod editing;
 pub mod filtering;
 pub mod finding;
 pub mod options;

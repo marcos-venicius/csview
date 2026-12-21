@@ -3,12 +3,12 @@
 // rowcache, navigation, format), where it is tested; this file only applies
 // them to elements.
 
+import { typedStart } from "../lib/editing.js";
 import { ruleFor } from "../lib/filtermenu.js";
 import {
   cellReference,
   cellText,
   columnWidth,
-  editbarRows,
   numbersWidth,
   optionsLabel,
   shownRows,
@@ -89,6 +89,8 @@ export class Grid {
     this.drag = null;
     /** Opens the menu of a column, under its header: set by app.js. */
     this.openMenu = (_column, _header) => {};
+    /** Edits the cells (dom/celleditor.js): set by app.js. */
+    this.editor = null;
     this.reported = "";
     this.reset(0, null);
     this.listen();
@@ -99,9 +101,15 @@ export class Grid {
    * (presentation/ipc.rs) says the user left it, or from the top.
    */
   reset(tab, view) {
+    // A cell being edited is written before another file is shown.
+    this.editor?.commit(null, false);
     this.flush();
     this.tab = tab;
     this.cache = new RowCache();
+    /** The rows before the cells last changed, shown until they come again. */
+    this.stale = null;
+    /** Which change of the cells the rows are of (presentation/view.rs). */
+    this.editRevision = null;
     this.doc = null;
     this.generation = null;
     this.total = 0;
@@ -157,6 +165,7 @@ export class Grid {
     // Another filter: other rows, from the top.
     if (this.generation !== null && doc.generation !== this.generation) {
       this.cache = new RowCache();
+      this.stale = null;
       this.top = 0;
       this.active = { row: 0, column: this.active.column };
       // The rows selected are gone; Rust forgets them on its own.
@@ -165,6 +174,13 @@ export class Grid {
       this.measuring = false;
     }
     this.generation = doc.generation;
+    // The cells changed: they are read again, and shown as they were until
+    // they come.
+    if (this.editRevision !== null && doc.edits.revision !== this.editRevision) {
+      this.stale = this.cache;
+      this.cache = new RowCache();
+    }
+    this.editRevision = doc.edits.revision;
     this.doc = doc;
     this.total = shownRows(doc);
     for (const column of doc.columns.slice(this.widths.length)) {
@@ -282,7 +298,7 @@ export class Grid {
     const numbers = [];
     for (let i = 0; i < rows.count; i += 1) {
       const index = rows.first + i;
-      const values = this.cache.row(index);
+      const values = this.values(index);
       const line = element("row");
       line.style.top = `${i * ROW_HEIGHT}px`;
       line.style.width = `${width}px`;
@@ -307,7 +323,7 @@ export class Grid {
         }),
       );
       lines.push(line);
-      const number = element("number", this.count(this.cache.number(index) + 1));
+      const number = element("number", this.count(this.number(index) + 1));
       number.dataset.row = index;
       number.classList.toggle("active", index === this.active.row);
       number.classList.toggle(
@@ -331,6 +347,7 @@ export class Grid {
     this.drawSideways(width, left);
 
     this.updateBars();
+    this.editor?.place();
     this.reportView();
   }
 
@@ -412,13 +429,28 @@ export class Grid {
     return nodes;
   }
 
+  /** The cells of the row at `index` among those shown, once they came. */
+  values(index) {
+    return this.cache.row(index) ?? this.stale?.row(index);
+  }
+
+  /** The number in the file of the row at `index` among those shown. */
+  number(index) {
+    return this.cache.row(index) || !this.stale
+      ? this.cache.number(index)
+      : this.stale.number(index);
+  }
+
   updateBars() {
-    const value = this.cache.row(this.active.row)?.[this.active.column] ?? "";
+    const value = this.values(this.active.row)?.[this.active.column] ?? "";
     const content = $("cell-content");
-    content.value = value;
-    content.rows = editbarRows(value);
+    // What is being typed stays.
+    if (!this.editor?.open && !this.editor?.barOpen && content.value !== value) {
+      content.value = value;
+      content.scrollTop = 0;
+    }
     // The user sees the row's number in the file, filtered or not.
-    const active = { row: this.cache.number(this.active.row), column: this.active.column };
+    const active = { row: this.number(this.active.row), column: this.active.column };
     $("cell-ref").textContent = cellReference(this.count, this.doc, active);
     const texts = statusTexts(this.t, this.count, this.doc, active);
     $("status-text").textContent = texts.busy;
@@ -433,6 +465,7 @@ export class Grid {
 
   /** Asks for the rows on screen again, such as for a new search's matches. */
   refresh() {
+    this.stale = this.cache;
     this.cache = new RowCache();
     this.schedule();
   }
@@ -635,6 +668,15 @@ export class Grid {
       if (cell && event.button === 0) {
         const at = { row: Number(cell.dataset.row), column: Number(cell.dataset.column) };
         this.press("cells", at, event.shiftKey);
+        // A double click edits the cell (FR-33). Its second press is
+        // caught here, not by "dblclick": the first one draws the cells
+        // again, and WebKit sends no click between nodes it replaced. The
+        // field keeps the keyboard the press would give the grid.
+        if (event.detail === 2 && !event.shiftKey) {
+          event.preventDefault();
+          this.release();
+          this.editor?.start();
+        }
       }
     });
     $("numbers").addEventListener("mousedown", (event) => {
@@ -677,7 +719,8 @@ export class Grid {
     });
     window.addEventListener("mouseup", () => this.release());
     body.addEventListener("keydown", (event) => {
-      if (!this.doc) {
+      // The keys of the cell being edited are its own.
+      if (!this.doc || event.target !== body) {
         return;
       }
       const size = this.size();
@@ -692,6 +735,13 @@ export class Grid {
       if (next) {
         event.preventDefault();
         this.activate(next);
+        return;
+      }
+      // A character typed starts editing the active cell with it (FR-33).
+      const typed = typedStart(event);
+      if (typed !== null) {
+        event.preventDefault();
+        this.editor?.start(typed);
       }
     });
 

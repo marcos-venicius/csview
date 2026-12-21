@@ -397,7 +397,8 @@ button {
   gap: 28px;
   min-height: 0;
   padding: 56px 24px;
-  overflow: auto;
+  /* Scrolled by code (dom/scroller.js), as every box on the page. */
+  overflow: hidden;
 }
 
 #start .drop {
@@ -508,7 +509,8 @@ kbd {
 #editbar {
   display: flex;
   flex: none;
-  align-items: flex-start;
+  /* The reference's border runs down the whole bar, however many lines. */
+  align-items: stretch;
   border-bottom: 1px solid var(--edge);
 }
 
@@ -533,7 +535,10 @@ kbd {
   min-width: 0;
   margin: 0;
   padding: 8px 12px;
-  overflow: auto;
+  /* One line high, whatever the value holds, as in a spreadsheet: the text
+     scrolls inside (dom/celleditor.js), so the grid never moves. Not
+     scrollable by WebKit, which would draw it heavier (see #body). */
+  overflow: hidden;
   border: 0;
   outline: none;
   resize: none;
@@ -639,6 +644,67 @@ kbd {
   border-bottom: 1px solid var(--edge);
   line-height: 26px;
   cursor: cell;
+}
+
+/* The cell being edited (FR-33): over the cell, as wide as it or the
+   longest line, as tall as its lines (dom/celleditor.js). */
+#cell-editor {
+  position: absolute;
+  z-index: 2;
+  max-width: 480px;
+  margin: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 0;
+  outline: none;
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    var(--shadow);
+  resize: none;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  line-height: 26px;
+  white-space: pre;
+  field-sizing: content;
+}
+
+#cell-editor[hidden],
+#cell-options[hidden] {
+  display: none;
+}
+
+/* The options of a column with fixed options, under the cell edited. */
+#cell-options {
+  position: absolute;
+  z-index: 6;
+  max-height: 240px;
+  margin: 0;
+  padding: 4px;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+#cell-options [role="option"] {
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: default;
+  white-space: nowrap;
+}
+
+#cell-options [role="option"]:hover,
+#cell-options [role="option"][aria-selected="true"] {
+  background: var(--selection);
+}
+
+/* A tab whose file has changes not saved (FR-45). */
+.tab-modified {
+  flex: none;
+  color: var(--accent);
+  font-size: 10px;
 }
 
 /* Numbers line up on the right, as in a spreadsheet (FR-18). */
@@ -827,10 +893,12 @@ body[data-dragging] #grid::after {
 }
 
 .dialog {
+  display: flex;
+  flex-direction: column;
   outline: none;
   width: min(560px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
-  overflow: auto;
+  overflow: hidden;
   border: 1px solid var(--edge);
   border-radius: 12px;
   background: var(--bg);
@@ -848,6 +916,39 @@ body[data-dragging] #grid::after {
 
 .dialog header {
   border-bottom: 1px solid var(--edge);
+}
+
+/* The title with its × and the buttons stay put; what is between them
+   scrolls, by code (dom/scroller.js). */
+.dialog > header,
+.dialog > footer {
+  flex: none;
+}
+
+.dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The bar of a box scrolled by code, over its right edge while the pointer
+   is there (dom/scroller.js). */
+.scroller-thumb {
+  position: fixed;
+  z-index: 40;
+  width: 6px;
+  border-radius: 3px;
+  background: var(--dim);
+  opacity: 0.45;
+}
+
+.scroller-thumb:hover,
+.scroller-thumb.dragging {
+  opacity: 0.7;
+}
+
+.scroller-thumb[hidden] {
+  display: none;
 }
 
 .dialog footer {
@@ -973,25 +1074,173 @@ body[data-dragging] #grid::after {
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
-/* Shortcut help: what each shortcut does, and its keys. */
+/* Shortcut help: the places shortcuts work in, under a search, on the
+   left; the shortcuts of the one picked, or those a search found, on the
+   right (dom/help.js). */
+.dialog.help {
+  width: min(780px, calc(100vw - 32px));
+}
+
+.help-layout {
+  display: flex;
+  height: min(570px, calc(100vh - 120px));
+  min-height: 0;
+}
+
+.help-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: 230px;
+  padding: 14px 10px;
+  border-right: 1px solid var(--edge);
+  background: var(--panel);
+}
+
+.help-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin-bottom: 10px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.help-search:focus-within {
+  border-color: var(--accent);
+}
+
+.help-search-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.help-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+}
+
+#help-contexts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.help-context {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+}
+
+.help-context:hover {
+  background: var(--strong);
+}
+
+.help-context[aria-pressed="true"] {
+  background: var(--bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* A place where nothing matches the search. */
+.help-context.none {
+  color: var(--dim);
+}
+
+.help-count {
+  color: var(--dim);
+  font-size: 11px;
+}
+
+#help-pane {
+  flex: 1;
+  min-width: 0;
+  padding: 18px 26px;
+}
+
+#help-heading {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#help-empty {
+  margin: 4px 0;
+}
+
 .shortcuts {
   width: 100%;
-  margin: 8px 0 12px;
   border-collapse: collapse;
 }
 
 .shortcuts td {
-  padding: 6px 20px;
+  height: 34px;
+  padding: 0;
   border-bottom: 1px solid var(--line);
+  color: var(--soft);
+}
+
+/* While searching, the place the shortcuts below work in. */
+.shortcuts th {
+  padding: 14px 0 4px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.shortcuts tbody:first-child th {
+  padding-top: 4px;
 }
 
 .shortcuts td:last-child {
+  padding-left: 16px;
   text-align: right;
   white-space: nowrap;
 }
 
 .shortcuts kbd + kbd {
   margin-left: 6px;
+}
+
+/* What made a shortcut come up in a search. */
+.shortcuts mark {
+  border-radius: 3px;
+  background: var(--selection);
+  color: var(--fg);
+}
+
+.shortcuts kbd.marked {
+  border-color: var(--accent);
+  background: var(--selection);
+  color: var(--fg);
+  opacity: 1;
 }
 
 /* Recent files, under the drop area on the start screen. */
@@ -1217,7 +1466,7 @@ body[data-dragging] #grid::after {
   max-height: 240px;
   margin: 0;
   padding: 4px 0;
-  overflow: auto;
+  overflow: hidden;
   border: 1px solid var(--edge);
   border-radius: 6px;
   list-style: none;
@@ -1604,6 +1853,6 @@ body[data-dragging] #grid::after {
 /* What the copy confirmation says, between its title and its buttons. */
 .copy-confirm-text {
   margin: 0;
-  padding: 0 20px 4px;
+  padding: 18px 20px;
   line-height: 1.5;
 }

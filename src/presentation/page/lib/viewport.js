@@ -74,9 +74,10 @@ export function wheelRows(delta, mode, pageRows, zoom) {
 }
 
 /**
- * How many pixels, at 100%, a sideways wheel event moves the columns, from
- * its delta and its unit, with the grid drawn at `zoom` (1 for 100%): a line
- * is a row's height, a page the width on screen.
+ * How many pixels, at 100%, a wheel event moves what it scrolls, from its
+ * delta and its unit, drawn at `zoom` (1 for 100%): a line is a row's
+ * height, a page `pageWidth`, the size on screen (the columns' width for
+ * the grid scrolled sideways, the edit bar's height for its text).
  */
 export function wheelPixels(delta, mode, pageWidth, zoom) {
   switch (mode) {

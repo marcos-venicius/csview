@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 
 use super::ports::ByteSource;
-use super::scan::{Scan, Step};
+use super::scan::{Overlay, Scan, Step};
 use crate::domain::collate::Collation;
 use crate::domain::dialect::Dialect;
 use crate::domain::filter::Matcher;
@@ -44,6 +44,9 @@ pub struct CountRequest {
     pub matcher: Option<Matcher>,
     /// The order the values are listed in.
     pub collation: Collation,
+    /// The user's changes. The rows that count pass the other filters as
+    /// they would run now.
+    pub overlay: Overlay,
 }
 
 impl Counting {
@@ -108,14 +111,10 @@ fn count(bytes: &[u8], dialect: Dialect, request: &CountRequest, shared: &Shared
             return;
         };
         match step {
-            Step::Record(_, reader) => {
-                let cell = |column| reader.fields().nth(column).unwrap_or_default();
-                if request
-                    .matcher
-                    .as_ref()
-                    .is_none_or(|matcher| matcher.passes(cell))
-                {
-                    counting.observe(cell(request.column), dialect.encoding);
+            Step::Record(row, reader) => {
+                let overlay = &request.overlay;
+                if overlay.passes(request.matcher.as_ref(), row, reader) {
+                    counting.observe(overlay.cell(row, reader, request.column), dialect.encoding);
                 }
             }
             Step::Batch { finished } => {
@@ -160,11 +159,12 @@ mod tests {
         }
     }
 
-    const fn every_row(column: usize) -> CountRequest {
+    fn every_row(column: usize) -> CountRequest {
         CountRequest {
             column,
             matcher: None,
             collation: Collation::Text,
+            overlay: Overlay::default(),
         }
     }
 

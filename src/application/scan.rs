@@ -3,9 +3,12 @@
 //! at a time, with the progress readable from other threads and a way to
 //! stop it.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::domain::dialect::Dialect;
+use crate::domain::dialect::{Dialect, Encoding};
+use crate::domain::edits::{Edits, Fields};
+use crate::domain::filter::Matcher;
 use crate::domain::index::STRIDE;
 use crate::domain::records::RecordReader;
 
@@ -97,10 +100,74 @@ pub enum Step<'r, 'a> {
     },
 }
 
+/// The user's changes, as a scan reads the file through them (FR-46,
+/// FR-49): `edits` tell what the cells hold now, and `seen` what they held
+/// when the filter shown ran, which tells the rows it lets through. An
+/// edited row that no longer passes the filter stays shown until the
+/// filter runs again.
+#[derive(Debug, Clone, Default)]
+pub struct Overlay {
+    /// The changes the filter shown saw.
+    pub seen: Arc<Edits>,
+    /// The changes made so far.
+    pub edits: Arc<Edits>,
+}
+
+impl Overlay {
+    /// Changes the filter saw all of: those of a filter that runs now.
+    #[must_use]
+    pub fn now(edits: Arc<Edits>) -> Self {
+        Self {
+            seen: Arc::clone(&edits),
+            edits,
+        }
+    }
+
+    /// Whether row `row`, which `reader` holds, passes `matcher` as the
+    /// filter saw it; every row passes without one.
+    #[must_use]
+    pub fn passes(&self, matcher: Option<&Matcher>, row: usize, reader: &RecordReader<'_>) -> bool {
+        matcher.is_none_or(|matcher| matcher.passes(|column| cell(&self.seen, row, reader, column)))
+    }
+
+    /// The raw cell at `column` of row `row`, which `reader` holds.
+    #[must_use]
+    pub fn cell<'a>(&'a self, row: usize, reader: &'a RecordReader<'_>, column: usize) -> &'a [u8] {
+        cell(&self.edits, row, reader, column)
+    }
+
+    /// The raw fields of row `row`, which `reader` holds.
+    #[must_use]
+    pub fn fields<'a>(
+        &'a self,
+        row: usize,
+        reader: &'a RecordReader<'_>,
+    ) -> Fields<'a, impl Iterator<Item = &'a [u8]>> {
+        self.edits.fields(row, reader.fields())
+    }
+
+    /// The fields of row `row`, which `reader` holds, decoded from
+    /// `encoding`.
+    #[must_use]
+    pub fn decode(&self, row: usize, reader: &RecordReader<'_>, encoding: Encoding) -> Vec<String> {
+        let mut cells = reader.decode(encoding);
+        self.edits.patch(row, &mut cells);
+        cells
+    }
+}
+
+/// The raw cell at `column` of row `row`, which `reader` holds, as `edits`
+/// changed it; empty where the row is too short to have it.
+fn cell<'a>(edits: &'a Edits, row: usize, reader: &'a RecordReader<'_>, column: usize) -> &'a [u8] {
+    edits.cell(row, column).map_or_else(
+        || reader.fields().nth(column).unwrap_or_default(),
+        |written| written.bytes.as_slice(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::dialect::Encoding;
 
     const fn dialect(has_header: bool) -> Dialect {
         Dialect {

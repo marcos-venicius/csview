@@ -64,6 +64,13 @@ export class TabStrip {
         button.setAttribute("aria-label", close);
         button.textContent = "×";
         button.disabled = bare;
+        if (tab.modified) {
+          const modified = document.createElement("span");
+          modified.className = "tab-modified";
+          modified.title = this.t("tabs.modified");
+          modified.textContent = "●";
+          node.append(modified);
+        }
         node.append(name, button);
         return node;
       }),

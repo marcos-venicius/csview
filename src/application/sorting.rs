@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 
 use super::ports::ByteSource;
-use super::scan::{Scan, Step};
+use super::scan::{Overlay, Scan, Step};
 use crate::domain::dialect::Dialect;
 use crate::domain::filter::Matcher;
 use crate::domain::sort::{Criterion, Sorter};
@@ -46,6 +46,7 @@ impl Sorting {
         dialect: Dialect,
         matcher: Option<Matcher>,
         criteria: Vec<Criterion>,
+        overlay: Overlay,
     ) -> Self {
         let shared = Arc::new(Shared {
             scan: Scan::new(dialect.encoding.preamble_len()),
@@ -60,6 +61,7 @@ impl Sorting {
                     dialect,
                     matcher.as_ref(),
                     &criteria,
+                    &overlay,
                     &shared,
                 );
             })
@@ -111,6 +113,7 @@ fn sort(
     dialect: Dialect,
     matcher: Option<&Matcher>,
     criteria: &[Criterion],
+    overlay: &Overlay,
     shared: &Shared,
 ) {
     let mut sorter = Some(Sorter::new(criteria));
@@ -120,9 +123,8 @@ fn sort(
         };
         match step {
             Step::Record(row, reader) => {
-                let cell = |column| reader.fields().nth(column).unwrap_or_default();
-                if matcher.is_none_or(|matcher| matcher.passes(cell)) {
-                    keys.observe(row, cell);
+                if overlay.passes(matcher, row, reader) {
+                    keys.observe(row, |column| overlay.cell(row, reader, column));
                 }
             }
             Step::Batch { finished: true } => {
@@ -166,6 +168,7 @@ mod tests {
             DIALECT,
             matcher,
             vec![BY_NAME],
+            Overlay::default(),
         );
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -221,7 +224,13 @@ mod tests {
     #[test]
     fn dropping_the_sort_stops_it() {
         let text = "id,name\n".to_owned() + &"1,a\n".repeat(5_000_000);
-        let sorting = Sorting::start(Arc::new(text.into_bytes()), DIALECT, None, vec![BY_NAME]);
+        let sorting = Sorting::start(
+            Arc::new(text.into_bytes()),
+            DIALECT,
+            None,
+            vec![BY_NAME],
+            Overlay::default(),
+        );
         let shared = Arc::clone(&sorting.shared);
         drop(sorting);
         // The worker's own reference is gone only once it has stopped.

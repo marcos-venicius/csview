@@ -7,6 +7,7 @@ import { translator } from "../lib/i18n.js";
 import { keyOf, matches, tooltip } from "../lib/keys.js";
 import { CONFIRM_ABOVE, cellCount, copySize, rangeOf, sumFormat } from "../lib/selection.js";
 import { cycle } from "../lib/tabs.js";
+import { CellEditor } from "./celleditor.js";
 import { ColumnMenu } from "./columnmenu.js";
 import { CopyConfirm } from "./copyconfirm.js";
 import { FileOptionsPanel } from "./fileoptions.js";
@@ -15,13 +16,15 @@ import { GoToRow } from "./gotorow.js";
 import { Grid } from "./grid.js";
 import { HelpScreen } from "./help.js";
 import { RecentList } from "./recent.js";
+import { scroller } from "./scroller.js";
 import { SettingsScreen } from "./settings.js";
 import { SortBar } from "./sortbar.js";
 import { TabStrip } from "./tabs.js";
+import { UnheldQuestion } from "./unheld.js";
 
 /** The shortcut table (presentation/shortcuts.rs): `[action, keys]` in order. */
 const shortcutList = JSON.parse(document.getElementById("shortcuts").textContent);
-const shortcuts = Object.fromEntries(shortcutList);
+const shortcuts = Object.fromEntries(shortcutList.map(([action, keys]) => [action, keys]));
 /** The interface text, replaced when the user picks another language. */
 let current = translator(JSON.parse(document.getElementById("strings").textContent));
 const t = (key, values) => current(key, values);
@@ -43,7 +46,18 @@ const sortBar = new SortBar(t, send);
 const findBar = new FindBar(t, grid, send);
 const goTo = new GoToRow(t, grid, send);
 const copyConfirm = new CopyConfirm();
+const editor = new CellEditor(grid, send);
+grid.editor = editor;
+const unheld = new UnheldQuestion(t, send, () => grid.refresh());
 help.draw(t, shortcutList);
+// Every box that scrolls, by code (dom/scroller.js); a dialog's body reads
+// the keys of the dialog, which has the keyboard while nothing in it does.
+for (const body of document.querySelectorAll(".dialog-body")) {
+  scroller(body, body.closest(".dialog"));
+}
+for (const id of ["start", "values-list", "cell-options"]) {
+  scroller(document.getElementById(id));
+}
 grid.openMenu = (column, header) => {
   settings.hide();
   help.hide();
@@ -87,6 +101,21 @@ function copySelection() {
   );
 }
 
+/** Clears the cells selected (FR-33), once the grid has the keyboard. */
+function clearCells() {
+  if (grid.doc && document.activeElement === document.getElementById("body")) {
+    send({ type: "clear", tab: shown, range: rangeOf(grid.selected()) });
+  }
+}
+
+/** Asks Rust to take back the last change, or make it again with `redo`. */
+function undo(redo) {
+  if (grid.doc) {
+    editor.commit(null, false);
+    send({ type: redo ? "redo" : "undo", tab: shown });
+  }
+}
+
 /** Asks Rust to draw the grid of the file shown larger, smaller or at 100%. */
 function zoom(change) {
   if (grid.doc) {
@@ -110,6 +139,14 @@ const actions = {
   zoom_out: () => zoom("out"),
   zoom_reset: () => zoom("reset"),
   copy: copySelection,
+  edit: () => {
+    if (document.activeElement === document.getElementById("body")) {
+      editor.start();
+    }
+  },
+  clear_cells: clearCells,
+  undo: () => undo(false),
+  redo: () => undo(true),
   find: () => {
     if (grid.doc) {
       menu.hide();
@@ -152,7 +189,17 @@ const actions = {
 const overModal = new Set(["settings", "help"]);
 
 /** What acts on the grid's cells, and leaves a text field's keys alone. */
-const onCells = new Set(["select_row", "select_column", "select_all", "clear_selection", "copy"]);
+const onCells = new Set([
+  "select_row",
+  "select_column",
+  "select_all",
+  "clear_selection",
+  "copy",
+  "edit",
+  "clear_cells",
+  "undo",
+  "redo",
+]);
 
 /** Whether `element` takes typing, so that its own keys come first. */
 function typing(element) {
@@ -172,6 +219,8 @@ function showStart() {
   document.getElementById("clear-filters").disabled = true;
   document.getElementById("file-options-button").disabled = true;
   document.getElementById("find-button").disabled = true;
+  document.getElementById("undo-button").disabled = true;
+  document.getElementById("redo-button").disabled = true;
   sortBar.draw(0, null);
 }
 
@@ -213,7 +262,13 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("keydown", (event) => {
   const modal =
-    settings.open || help.open || menu.open || fileOptions.open || goTo.open || copyConfirm.open;
+    settings.open ||
+    help.open ||
+    menu.open ||
+    fileOptions.open ||
+    goTo.open ||
+    copyConfirm.open ||
+    unheld.open;
   if (copying?.running && keyOf(event) === "Escape" && !modal) {
     event.preventDefault();
     send({ type: "cancel-copy", tab: copying.tab });
@@ -269,6 +324,8 @@ window.csview = {
       document.getElementById("clear-filters").disabled = doc.filters.length === 0;
       document.getElementById("file-options-button").disabled = false;
       document.getElementById("find-button").disabled = false;
+      document.getElementById("undo-button").disabled = !doc.edits.undo;
+      document.getElementById("redo-button").disabled = !doc.edits.redo;
       sortBar.draw(tab, doc);
       findBar.update(tab, doc);
     }
@@ -319,6 +376,20 @@ window.csview = {
   /** The search's text cannot be looked for: why. */
   findFailed(reason) {
     findBar.failed(reason);
+  },
+  /** Characters the file's encoding cannot hold were typed in a cell. */
+  unheld(tab, asked) {
+    if (tab === shown) {
+      unheld.ask(tab, asked);
+    } else {
+      grid.refresh();
+    }
+  },
+  /** A change was undone or made again at `cell`: the active cell goes there. */
+  changedAt(tab, cell) {
+    if (tab === shown) {
+      grid.activate(cell);
+    }
   },
   /** Where the row asked for is shown (presentation/window.rs, `go_to_row`). */
   wentTo(tab, row, place) {

@@ -53,6 +53,23 @@ pub struct Description<'a> {
     pub options: FileOptions,
     /// Which change of filter this is.
     pub generation: u64,
+    /// Where editing stands.
+    pub editing: Editing,
+}
+
+/// Where editing stands, for the page: which change of the cells this is,
+/// so that it reads its rows again, whether there are changes not saved,
+/// and whether there is something to undo and to redo.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Editing {
+    /// Counts the changes to the cells.
+    pub revision: u64,
+    /// Whether there are changes not saved (FR-12, FR-51).
+    pub modified: bool,
+    /// Whether there is a change to undo.
+    pub undo: bool,
+    /// Whether there is a change to redo.
+    pub redo: bool,
 }
 
 /// The file as the grid, the status bar and the column menu need it:
@@ -81,6 +98,7 @@ pub fn document(description: &Description<'_>) -> Value {
         find,
         options,
         generation,
+        editing,
     } = *description;
     let titles = column_titles(header, progress.columns);
     let columns: Vec<Value> = titles
@@ -115,6 +133,12 @@ pub fn document(description: &Description<'_>) -> Value {
         "delimiter": char::from(dialect.delimiter).to_string(),
         "encoding": encoding_name(dialect.encoding),
         "header": dialect.has_header,
+        "edits": {
+            "revision": editing.revision,
+            "modified": editing.modified,
+            "undo": editing.undo,
+            "redo": editing.redo,
+        },
         "options": options,
         "raggedRows": progress.ragged_rows,
         "filter": filter.map(|filter| json!({
@@ -220,7 +244,8 @@ fn type_name(profile: Option<&ColumnProfile>) -> &'static str {
 }
 
 /// The encoding as the page names it.
-const fn encoding_name(encoding: Encoding) -> &'static str {
+#[must_use]
+pub const fn encoding_name(encoding: Encoding) -> &'static str {
     match encoding {
         Encoding::Utf8 { bom: false } => "utf-8",
         Encoding::Utf8 { bom: true } => "utf-8-bom",
@@ -303,6 +328,7 @@ mod tests {
             find: None,
             options: FileOptions::default(),
             generation: 0,
+            editing: Editing::default(),
         }
     }
 
@@ -349,7 +375,39 @@ mod tests {
                 "sorting": null,
                 "find": null,
                 "generation": 0,
+                "edits": { "revision": 0, "modified": false, "undo": false, "redo": false },
             })
+        );
+    }
+
+    #[test]
+    fn describes_where_editing_stands() {
+        let progress = progress(250, false);
+        let value = document(&Description {
+            editing: Editing {
+                revision: 7,
+                modified: true,
+                undo: true,
+                redo: false,
+            },
+            ..plain(&progress)
+        });
+        assert_eq!(
+            value["edits"],
+            json!({ "revision": 7, "modified": true, "undo": true, "redo": false })
+        );
+        let value = document(&Description {
+            editing: Editing {
+                revision: 8,
+                modified: false,
+                undo: false,
+                redo: true,
+            },
+            ..plain(&progress)
+        });
+        assert_eq!(
+            value["edits"],
+            json!({ "revision": 8, "modified": false, "undo": false, "redo": true })
         );
     }
 

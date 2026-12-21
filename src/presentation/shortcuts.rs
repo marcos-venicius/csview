@@ -1,6 +1,26 @@
 //! The keyboard shortcuts, in one place (FR-58): they feed `--help`, the
 //! page's tooltips and its key handling, and the help panel.
 
+use serde::Serialize;
+
+/// Where a shortcut works, which the help groups them by. A key may do one
+/// thing in the grid and another in the find bar, but never clash with a
+/// shortcut that works anywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Context {
+    /// Anywhere in the window.
+    Window,
+    /// While the grid has the keyboard.
+    Grid,
+    /// While a cell is being edited.
+    Editing,
+    /// In the edit bar, above the grid.
+    EditBar,
+    /// In the find bar.
+    Find,
+}
+
 /// One action and the keys that trigger it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shortcut {
@@ -9,10 +29,20 @@ pub struct Shortcut {
     /// The key combinations, any of which triggers the action. Modifiers
     /// come first, joined with `+`.
     pub keys: &'static [&'static str],
+    /// Where they work.
+    pub context: Context,
 }
 
 const fn shortcut(id: &'static str, keys: &'static [&'static str]) -> Shortcut {
-    Shortcut { id, keys }
+    Shortcut {
+        id,
+        keys,
+        context: Context::Window,
+    }
+}
+
+const fn on(context: Context, id: &'static str, keys: &'static [&'static str]) -> Shortcut {
+    Shortcut { id, keys, context }
 }
 
 /// Every shortcut that works so far, in the order the help lists them
@@ -20,41 +50,50 @@ const fn shortcut(id: &'static str, keys: &'static [&'static str]) -> Shortcut {
 /// that makes it work, so that neither the help nor `--help` promises one
 /// that does nothing yet.
 pub const SHORTCUTS: &[Shortcut] = &[
-    shortcut("move", &["↑ ↓ ← →"]),
-    shortcut("jump", &["Ctrl+↑ ↓ ← →"]),
-    shortcut("page", &["PgUp", "PgDn"]),
-    shortcut("first_last", &["Ctrl+Home", "Ctrl+End"]),
-    shortcut("right_left", &["Tab", "Shift+Tab"]),
-    shortcut("extend", &["Shift+↑ ↓ ← →"]),
-    shortcut("select_row", &["Shift+Space"]),
-    shortcut("select_column", &["Ctrl+Space"]),
-    shortcut("select_all", &["Ctrl+A"]),
-    shortcut("clear_selection", &["Esc"]),
-    shortcut("copy", &["Ctrl+C"]),
+    on(Context::Grid, "move", &["↑ ↓ ← →"]),
+    on(Context::Grid, "jump", &["Ctrl+↑ ↓ ← →"]),
+    on(Context::Grid, "page", &["PgUp", "PgDn"]),
+    on(Context::Grid, "first_last", &["Ctrl+Home", "Ctrl+End"]),
+    on(Context::Grid, "right_left", &["Tab", "Shift+Tab"]),
+    on(Context::Grid, "extend", &["Shift+↑ ↓ ← →"]),
+    on(Context::Grid, "select_row", &["Shift+Space"]),
+    on(Context::Grid, "select_column", &["Ctrl+Space"]),
+    on(Context::Grid, "select_all", &["Ctrl+A"]),
+    on(Context::Grid, "clear_selection", &["Esc"]),
+    on(Context::Grid, "copy", &["Ctrl+C"]),
+    on(Context::Grid, "edit", &["F2", "Enter"]),
+    on(Context::Grid, "clear_cells", &["Delete", "Backspace"]),
+    on(Context::Grid, "column_menu", &["Alt+↓"]),
+    on(Context::Editing, "write_cell", &["Enter", "Tab"]),
+    on(Context::Editing, "line_break", &["Alt+Enter", "Ctrl+Enter"]),
+    on(Context::Editing, "cancel_edit", &["Esc"]),
+    on(Context::EditBar, "apply_bar", &["Shift+Enter"]),
+    on(Context::EditBar, "bar_line_break", &["Enter"]),
+    on(Context::Find, "find_step", &["Enter", "Shift+Enter"]),
+    shortcut("undo", &["Ctrl+Z"]),
+    shortcut("redo", &["Ctrl+Shift+Z", "Ctrl+Y"]),
     shortcut("open", &["Ctrl+O"]),
     shortcut("new_tab", &["Ctrl+T"]),
     shortcut("close_tab", &["Ctrl+W"]),
     shortcut("next_tab", &["Ctrl+Tab"]),
     shortcut("previous_tab", &["Ctrl+Shift+Tab"]),
     shortcut("find", &["Ctrl+F"]),
-    shortcut("find_step", &["Enter", "Shift+Enter"]),
     shortcut("go_to_row", &["Ctrl+G"]),
     shortcut("zoom_in", &["Ctrl++", "Ctrl+="]),
     shortcut("zoom_out", &["Ctrl+-"]),
     shortcut("zoom_reset", &["Ctrl+0"]),
-    shortcut("column_menu", &["Alt+↓"]),
     shortcut("clear_filters", &["Ctrl+Shift+L"]),
     shortcut("settings", &["Ctrl+,"]),
     shortcut("help", &["F1"]),
 ];
 
-/// The table as the page reads it: a JSON list of `[action, keys]` pairs,
+/// The table as the page reads it: a JSON list of `[action, keys, context]`,
 /// in the table's order, which an object would not keep.
 #[must_use]
 pub fn json() -> String {
-    let table: Vec<(&str, &[&str])> = SHORTCUTS
+    let table: Vec<(&str, &[&str], Context)> = SHORTCUTS
         .iter()
-        .map(|shortcut| (shortcut.id, shortcut.keys))
+        .map(|shortcut| (shortcut.id, shortcut.keys, shortcut.context))
         .collect();
     serde_json::to_string(&table).unwrap_or_default()
 }
@@ -73,26 +112,81 @@ mod tests {
     }
 
     #[test]
-    fn keys_are_unique_across_actions() {
-        let mut seen = HashSet::new();
-        for keys in SHORTCUTS.iter().flat_map(|shortcut| shortcut.keys) {
-            assert!(seen.insert(keys), "{keys} is bound twice");
+    fn keys_are_unique_where_they_work() {
+        for (index, first) in SHORTCUTS.iter().enumerate() {
+            for second in &SHORTCUTS[index + 1..] {
+                let apart = first.context != second.context
+                    && first.context != Context::Window
+                    && second.context != Context::Window;
+                for keys in first.keys {
+                    assert!(
+                        apart || !second.keys.contains(keys),
+                        "{keys} is bound to {} and {}",
+                        first.id,
+                        second.id
+                    );
+                }
+            }
         }
     }
 
     #[test]
+    fn enter_edits_in_the_grid_and_steps_in_the_find_bar() {
+        let enter = |id| {
+            SHORTCUTS
+                .iter()
+                .find(|shortcut| shortcut.id == id)
+                .map(|shortcut| (shortcut.context, shortcut.keys.contains(&"Enter")))
+        };
+        assert_eq!(enter("edit"), Some((Context::Grid, true)));
+        assert_eq!(enter("find_step"), Some((Context::Find, true)));
+        assert_eq!(enter("undo"), Some((Context::Window, false)));
+        assert_eq!(enter("line_break"), Some((Context::Editing, false)));
+    }
+
+    #[test]
     fn the_page_gets_every_action_in_order() {
-        let table: Vec<(String, Vec<String>)> = serde_json::from_str(&json()).unwrap();
-        let ids: Vec<&str> = table.iter().map(|(id, _)| id.as_str()).collect();
+        let table: Vec<(String, Vec<String>, String)> = serde_json::from_str(&json()).unwrap();
+        let ids: Vec<&str> = table.iter().map(|(id, _, _)| id.as_str()).collect();
         let expected: Vec<&str> = SHORTCUTS.iter().map(|shortcut| shortcut.id).collect();
         assert_eq!(ids, expected);
-        assert_eq!(table[0], ("move".to_owned(), vec!["↑ ↓ ← →".to_owned()]));
-        assert_eq!(
-            table[2],
+        let entry = |id: &str, keys: &[&str], context: &str| {
             (
-                "page".to_owned(),
-                vec!["PgUp".to_owned(), "PgDn".to_owned()]
+                id.to_owned(),
+                keys.iter().map(|&key| key.to_owned()).collect::<Vec<_>>(),
+                context.to_owned(),
             )
+        };
+        assert_eq!(table[0], entry("move", &["↑ ↓ ← →"], "grid"));
+        assert_eq!(table[2], entry("page", &["PgUp", "PgDn"], "grid"));
+        let find = |id: &str| table.iter().find(|row| row.0 == id).cloned();
+        assert_eq!(
+            find("line_break"),
+            Some(entry("line_break", &["Alt+Enter", "Ctrl+Enter"], "editing"))
         );
+        assert_eq!(
+            find("apply_bar"),
+            Some(entry("apply_bar", &["Shift+Enter"], "edit-bar"))
+        );
+        assert_eq!(
+            find("find_step"),
+            Some(entry("find_step", &["Enter", "Shift+Enter"], "find"))
+        );
+        assert_eq!(find("help"), Some(entry("help", &["F1"], "window")));
+    }
+
+    #[test]
+    fn each_context_is_listed_together() {
+        let mut seen: Vec<Context> = Vec::new();
+        for shortcut in SHORTCUTS {
+            if seen.last() != Some(&shortcut.context) {
+                assert!(
+                    !seen.contains(&shortcut.context),
+                    "{} is apart from the rest of its context",
+                    shortcut.id
+                );
+                seen.push(shortcut.context);
+            }
+        }
     }
 }

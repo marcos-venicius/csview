@@ -9,6 +9,7 @@ use super::filters::FilterRequest;
 use super::finds::{FindRequest, StepRequest};
 use super::selections::RangeRequest;
 use super::sorts::SortRequest;
+use crate::application::editing::Unheld;
 use crate::application::options::FileOptions;
 use crate::application::settings::{Language, Theme};
 use crate::application::tabs::Scope;
@@ -190,6 +191,39 @@ pub enum Message {
         /// How to read it.
         options: FileOptions,
     },
+    /// Write `text` into the cell at `column` of the row at `row` among
+    /// those shown in tab `tab` (FR-33). Characters the file's encoding
+    /// cannot hold are dealt with as `unheld` says, once the user chose.
+    Edit {
+        /// The tab's id.
+        tab: u64,
+        /// The row's place among those shown.
+        row: usize,
+        /// The column.
+        column: usize,
+        /// What to write.
+        text: String,
+        /// What to do with characters the encoding cannot hold.
+        #[serde(default)]
+        unheld: Option<Unheld>,
+    },
+    /// Clear the cells of `range` in tab `tab` (FR-33).
+    Clear {
+        /// The tab's id.
+        tab: u64,
+        /// The cells.
+        range: RangeRequest,
+    },
+    /// Take back tab `tab`'s last change (FR-45).
+    Undo {
+        /// The tab's id.
+        tab: u64,
+    },
+    /// Make again tab `tab`'s last change undone.
+    Redo {
+        /// The tab's id.
+        tab: u64,
+    },
     /// Draw tab `tab`'s grid larger, smaller or at 100% (FR-57).
     Zoom {
         /// The tab's id.
@@ -303,6 +337,63 @@ mod tests {
         assert_eq!(
             decode(r#"{"type":"go-to-row","tab":1,"row":41}"#),
             Some(Message::GoToRow { tab: 1, row: 41 })
+        );
+    }
+
+    #[test]
+    fn decodes_edits() {
+        assert_eq!(
+            decode(r#"{"type":"edit","tab":3,"row":5,"column":1,"text":"a\nb"}"#),
+            Some(Message::Edit {
+                tab: 3,
+                row: 5,
+                column: 1,
+                text: "a\nb".to_owned(),
+                unheld: None,
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"edit","tab":3,"row":5,"column":1,"text":"→","unheld":"switch"}"#),
+            Some(Message::Edit {
+                tab: 3,
+                row: 5,
+                column: 1,
+                text: "→".to_owned(),
+                unheld: Some(Unheld::Switch),
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"edit","tab":3,"row":5,"column":1,"text":"→","unheld":"keep"}"#).map(
+                |message| matches!(
+                    message,
+                    Message::Edit {
+                        unheld: Some(Unheld::Keep),
+                        ..
+                    }
+                )
+            ),
+            Some(true)
+        );
+        let json = r#"{"firstRow":1,"lastRow":2,"firstColumn":0,"lastColumn":0}"#;
+        assert_eq!(
+            decode(&format!(r#"{{"type":"clear","tab":3,"range":{json}}}"#)),
+            Some(Message::Clear {
+                tab: 3,
+                range: RangeRequest {
+                    first_row: 1,
+                    last_row: Some(2),
+                    first_column: 0,
+                    last_column: 0,
+                },
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"undo","tab":3}"#),
+            Some(Message::Undo { tab: 3 })
+        );
+        assert_eq!(
+            decode(r#"{"type":"redo","tab":3}"#),
+            Some(Message::Redo { tab: 3 })
         );
     }
 

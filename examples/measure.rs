@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use csview::application::document::Document;
+use csview::application::scan::Overlay;
 use csview::application::settings::Language;
 use csview::domain::detect::Overrides;
 use csview::domain::index::STRIDE;
@@ -117,7 +118,7 @@ fn measure_sorts(document: &Document) {
     for criteria in sorts {
         let columns: Vec<usize> = criteria.iter().map(|criterion| criterion.column).collect();
         let start = Instant::now();
-        let sorting = document.sort(None, criteria);
+        let sorting = document.sort(None, criteria, Overlay::default());
         while !sorting.progress().complete {
             thread::sleep(Duration::from_millis(5));
         }

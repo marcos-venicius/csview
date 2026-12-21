@@ -7,6 +7,7 @@ pub mod collate;
 pub mod columns;
 pub mod detect;
 pub mod dialect;
+pub mod edits;
 pub mod filter;
 pub mod find;
 pub mod index;

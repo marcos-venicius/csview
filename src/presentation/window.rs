@@ -34,6 +34,7 @@ use super::sheet::{self, Sheet, Waiting};
 use super::sorts::SortRequest;
 use super::view;
 use crate::application::document::{Document, OpenError};
+use crate::application::editing::Unheld;
 use crate::application::options::FileOptions;
 use crate::application::ports::Store;
 use crate::application::recent;
@@ -236,6 +237,16 @@ impl App {
             } => self.change_settings(language, theme, files),
             Message::Reopen { tab, options } => self.reopen(tab, options),
             Message::Zoom { tab, change } => self.zoom(tab, change),
+            Message::Edit {
+                tab,
+                row,
+                column,
+                text,
+                unheld,
+            } => self.edit(tab, row, column, &text, unheld),
+            Message::Clear { tab, range } => self.clear(tab, range),
+            Message::Undo { tab } => self.undo(tab, false),
+            Message::Redo { tab } => self.undo(tab, true),
             Message::Filter { tab, filters } => self.filter(tab, filters),
             Message::SetType {
                 tab,
@@ -309,9 +320,14 @@ impl App {
     /// Names the window after the file on screen.
     fn set_title(&self) {
         let title = match &self.tabs.active().content {
-            Some(sheet) => self
-                .strings
-                .fill("app.title_with_file", &[("file", &sheet.name())]),
+            Some(sheet) => self.strings.fill(
+                if sheet.is_modified() {
+                    "app.title_modified"
+                } else {
+                    "app.title_with_file"
+                },
+                &[("file", &sheet.name())],
+            ),
             None => self.strings.text("app.name").to_owned(),
         };
         self.window.set_title(&title);
@@ -736,6 +752,63 @@ impl App {
             "window.csview.wentTo({tab}, {row}, {})",
             json!(shown)
         ));
+    }
+
+    /// Writes `text` into a cell of tab `tab` (FR-33), or asks the page what
+    /// to do with characters the file's encoding cannot hold.
+    fn edit(&mut self, tab: u64, row: usize, column: usize, text: &str, unheld: Option<Unheld>) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        match sheet.write(row, column, text, unheld) {
+            Ok(_) => self.edited(),
+            Err(missing) => {
+                let encoding = view::encoding_name(sheet.document.dialect().encoding);
+                let asked = json!({
+                    "row": row,
+                    "column": column,
+                    "text": text,
+                    "missing": missing.iter().collect::<String>(),
+                    "encoding": encoding,
+                });
+                self.script(&format!("window.csview.unheld({tab}, {asked})"));
+            }
+        }
+    }
+
+    /// Clears the cells of `range` in tab `tab` (FR-33), or says why not yet.
+    fn clear(&mut self, tab: u64, range: RangeRequest) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        if sheet.clear(&range.into()) {
+            self.edited();
+        } else {
+            let message = self.strings.text("edit.wait_filter").to_owned();
+            self.call("failed", &message);
+        }
+    }
+
+    /// Takes back tab `tab`'s last change, or makes the last one undone
+    /// again with `redo`, and moves the active cell to it (FR-45).
+    fn undo(&mut self, tab: u64, redo: bool) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        let place = if redo { sheet.redo() } else { sheet.undo() };
+        self.edited();
+        if let Some((position, column)) = place {
+            let cell = json!({ "row": position, "column": column });
+            self.script(&format!("window.csview.changedAt({tab}, {cell})"));
+        }
+    }
+
+    /// The cells of the tab shown changed: the strip and the title show
+    /// whether there are changes not saved, and the page reads them.
+    fn edited(&mut self) {
+        self.draw_strip();
+        self.set_title();
+        self.tick();
     }
 
     /// Counts and sums the cells selected in tab `tab`, or forgets them.

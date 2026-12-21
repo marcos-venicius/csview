@@ -12,6 +12,7 @@ use super::counting::{CountRequest, Counting};
 use super::filtering::Filtering;
 use super::finding::{Finding, Shown};
 use super::ports::ByteSource;
+use super::scan::Overlay;
 use super::scan::{Scan, Step};
 use super::selecting::{Copying, Measuring, Numbers, Range};
 use super::sorting::Sorting;
@@ -258,14 +259,25 @@ impl Document {
     /// Starts putting the rows that pass `matcher` (every row, without
     /// one) in the order of `criteria`.
     #[must_use]
-    pub fn sort(&self, matcher: Option<Matcher>, criteria: Vec<Criterion>) -> Sorting {
-        Sorting::start(Arc::clone(&self.source), self.dialect, matcher, criteria)
+    pub fn sort(
+        &self,
+        matcher: Option<Matcher>,
+        criteria: Vec<Criterion>,
+        overlay: Overlay,
+    ) -> Sorting {
+        Sorting::start(
+            Arc::clone(&self.source),
+            self.dialect,
+            matcher,
+            criteria,
+            overlay,
+        )
     }
 
     /// Starts looking through the file for the rows that pass `matcher`.
     #[must_use]
-    pub fn filter(&self, matcher: Matcher) -> Filtering {
-        Filtering::start(Arc::clone(&self.source), self.dialect, matcher)
+    pub fn filter(&self, matcher: Matcher, overlay: Overlay) -> Filtering {
+        Filtering::start(Arc::clone(&self.source), self.dialect, matcher, overlay)
     }
 }
 
@@ -688,7 +700,7 @@ mod tests {
             document.dialect().encoding,
         )
         .unwrap();
-        let filtering = document.filter(matcher);
+        let filtering = document.filter(matcher, Overlay::default());
         let deadline = Instant::now() + Duration::from_secs(5);
         while !filtering.progress().complete {
             assert!(Instant::now() < deadline, "the filter never finished");
@@ -709,6 +721,7 @@ mod tests {
                 direction: Direction::Descending,
                 collation: Collation::Text,
             }],
+            Overlay::default(),
         );
         let deadline = Instant::now() + Duration::from_secs(5);
         while !sorting.progress().complete {
@@ -726,6 +739,7 @@ mod tests {
             column: 0,
             matcher: None,
             collation: Collation::Text,
+            overlay: Overlay::default(),
         });
         let deadline = Instant::now() + Duration::from_secs(5);
         while !counting.progress().complete {

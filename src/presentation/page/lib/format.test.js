@@ -4,7 +4,6 @@ import {
   cellReference,
   cellText,
   columnWidth,
-  editbarRows,
   fileSize,
   MAX_WIDTH,
   MIN_WIDTH,
@@ -171,13 +170,6 @@ test("a cell outside the columns has no texts", () => {
 
 test("cell references", () => {
   assert.equal(cellReference(count, doc, { row: 9876, column: 1 }), "B · 9.877");
-});
-
-test("the edit bar grows with the value, up to five lines", () => {
-  assert.equal(editbarRows(""), 1);
-  assert.equal(editbarRows("a\nb\r\nc"), 3);
-  assert.equal(editbarRows("a\rb"), 2);
-  assert.equal(editbarRows("1\n2\n3\n4\n5\n6\n7"), 5);
 });
 
 test("the row number column fits its numbers", () => {

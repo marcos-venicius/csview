@@ -37,6 +37,18 @@
           <path d="M3 18l2.4-6.6A2 2 0 0 1 7.3 10H21l-2.6 7.2A2 2 0 0 1 16.5 18.6H4z" />
         </svg>
       </button>
+      <button id="undo-button" class="icon" type="button" data-action="undo" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 14L4 9l5-5" />
+          <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+        </svg>
+      </button>
+      <button id="redo-button" class="icon" type="button" data-action="redo" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M15 14l5-5-5-5" />
+          <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+        </svg>
+      </button>
       <button id="find-button" class="icon" type="button" data-action="find" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="11" cy="11" r="6" />
@@ -75,7 +87,7 @@
 
     <div id="editbar" hidden>
       <div id="cell-ref"></div>
-      <textarea id="cell-content" rows="1" readonly spellcheck="false" data-i18n-label="editbar.label"></textarea>
+      <textarea id="cell-content" rows="1" spellcheck="false" data-i18n-label="editbar.label"></textarea>
     </div>
 
     <!-- The sort (dom/sortbar.js), only while there is one (FR-27). -->
@@ -93,7 +105,10 @@
       <div id="body" role="grid" tabindex="0" data-i18n-label="grid.label">
         <div id="sizer"></div>
         <div id="rows"></div>
+        <!-- The cell being edited (dom/celleditor.js, FR-33). -->
+        <textarea id="cell-editor" rows="1" spellcheck="false" data-i18n-label="edit.label" hidden></textarea>
       </div>
+      <div id="cell-options" role="listbox" data-i18n-label="edit.options" hidden></div>
       <div id="vscroll"><div id="thumb"></div></div>
       <div id="hscroll" hidden><div id="hthumb"></div></div>
 
@@ -277,6 +292,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </header>
+        <div class="dialog-body">
         <fieldset>
           <legend data-i18n="settings.language"></legend>
           <!-- biome-ignore lint/a11y/noLabelWithoutControl: its text comes from the translation files -->
@@ -344,6 +360,7 @@
           <legend data-i18n="settings.files"></legend>
           <p id="settings-files-note" class="faint" data-i18n="settings.files_note"></p>
         </fieldset>
+        </div>
         <footer>
           <span class="faint" data-i18n="settings.footer"></span>
           <button class="primary" type="button" data-close data-i18n="settings.close"></button>
@@ -360,7 +377,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </header>
-        <div id="file-options-body">
+        <div id="file-options-body" class="dialog-body">
           <p id="file-options-file" class="faint"></p>
         </div>
         <footer>
@@ -390,8 +407,25 @@
       </div>
     </div>
 
+    <div id="unheld" class="modal" hidden>
+      <div class="dialog narrow" role="alertdialog" aria-modal="true" tabindex="-1" aria-labelledby="unheld-title" aria-describedby="unheld-text">
+        <header>
+          <!-- biome-ignore lint/a11y/useHeadingContent: app.js fills it from the translation files -->
+          <h2 id="unheld-title" data-i18n="unheld.title"></h2>
+        </header>
+        <p id="unheld-text" class="copy-confirm-text"></p>
+        <footer>
+          <span class="buttons">
+            <button class="secondary" type="button" data-close data-i18n="unheld.refuse"></button>
+            <button id="unheld-switch" class="secondary" type="button" data-i18n="unheld.switch"></button>
+            <button id="unheld-keep" class="primary" type="button" data-i18n="unheld.keep"></button>
+          </span>
+        </footer>
+      </div>
+    </div>
+
     <div id="help" class="modal" hidden>
-      <div class="dialog" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="help-title">
+      <div class="dialog help" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="help-title">
         <header>
           <!-- biome-ignore lint/a11y/useHeadingContent: app.js fills it from the translation files -->
           <h2 id="help-title" data-i18n="help.title"></h2>
@@ -399,9 +433,22 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </header>
-        <table class="shortcuts">
-          <tbody id="help-list"></tbody>
-        </table>
+        <div class="help-layout">
+          <nav class="help-nav" data-i18n-label="help.contexts">
+            <!-- biome-ignore lint/a11y/noLabelWithoutControl: the input inside is the control, named from the translation files -->
+            <label class="help-search">
+              <svg class="help-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></svg>
+              <input id="help-search" type="search" spellcheck="false" data-i18n-placeholder="help.search" data-i18n-label="help.search" />
+            </label>
+            <div id="help-contexts"></div>
+          </nav>
+          <div id="help-pane" class="dialog-body">
+            <!-- biome-ignore lint/a11y/useHeadingContent: dom/help.js fills it from the translation files -->
+            <h3 id="help-heading"></h3>
+            <table id="help-list" class="shortcuts"></table>
+            <p id="help-empty" class="faint" data-i18n="help.no_results" hidden></p>
+          </div>
+        </div>
       </div>
     </div>
   </body>

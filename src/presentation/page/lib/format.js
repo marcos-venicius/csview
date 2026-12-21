@@ -109,11 +109,6 @@ export function cellReference(count, doc, active) {
   return column ? `${column.letter} · ${count(active.row + 1)}` : "";
 }
 
-/** How many lines the edit bar shows for a value: its own, up to five. */
-export function editbarRows(value) {
-  return Math.min(5, value.split(/\r\n|\r|\n/).length);
-}
-
 /** The width of the row number column, for its longest number. */
 export function numbersWidth(longest) {
   return Math.max(48, longest.length * 8 + 20);

@@ -168,8 +168,13 @@ impl Measuring {
                 &shown,
                 &range,
                 scan,
-                |_, reader| {
-                    tally_row(&mut tally, reader.fields(), &range, &numbers);
+                |_, row, reader| {
+                    tally_row(
+                        &mut tally,
+                        shown.overlay.fields(row, reader),
+                        &range,
+                        &numbers,
+                    );
                 },
             );
             tally
@@ -229,15 +234,15 @@ impl Copying {
 /// TSV, in the order shown.
 fn copy(bytes: &[u8], dialect: Dialect, shown: &Shown, range: &Range, scan: &Scan) -> Copied {
     let encoding = dialect.encoding;
-    let line = |reader: &RecordReader<'_>, text: &mut String| {
-        let cells = reader.decode(encoding);
+    let line = |row: usize, reader: &RecordReader<'_>, text: &mut String| {
+        let cells = shown.overlay.decode(row, reader, encoding);
         tsv::push_row(text, cells_in(&cells, range));
     };
     if shown.order.is_none() {
         // The rows come in the order shown.
         let mut tsv = Tsv::default();
-        walk(bytes, dialect, shown, range, scan, |_, reader| {
-            tsv.push_row_with(|text| line(reader, text));
+        walk(bytes, dialect, shown, range, scan, |_, row, reader| {
+            tsv.push_row_with(|text| line(row, reader, text));
         });
         let rows = tsv.rows();
         return (tsv.into_text(), rows);
@@ -245,9 +250,9 @@ fn copy(bytes: &[u8], dialect: Dialect, shown: &Shown, range: &Range, scan: &Sca
     // Each row's text is kept where it lands, and put in order at the end.
     let mut text = String::new();
     let mut spans: Vec<Option<(usize, usize)>> = Vec::new();
-    walk(bytes, dialect, shown, range, scan, |slot, reader| {
+    walk(bytes, dialect, shown, range, scan, |slot, row, reader| {
         let start = text.len();
-        line(reader, &mut text);
+        line(row, reader, &mut text);
         if spans.len() <= slot {
             spans.resize(slot + 1, None);
         }
@@ -262,7 +267,8 @@ fn copy(bytes: &[u8], dialect: Dialect, shown: &Shown, range: &Range, scan: &Sca
 }
 
 /// Tells `visit` of each row of `bytes` that `range` selects among those
-/// `shown`, in the file's order, with its place in the range (from 0).
+/// `shown`, in the file's order, with its place in the range (from 0) and
+/// its row in the file.
 /// Stops once no row after it can be selected.
 fn walk(
     bytes: &[u8],
@@ -270,25 +276,20 @@ fn walk(
     shown: &Shown,
     range: &Range,
     scan: &Scan,
-    mut visit: impl FnMut(usize, &RecordReader<'_>),
+    mut visit: impl FnMut(usize, usize, &RecordReader<'_>),
 ) {
     let Some(order) = &shown.order else {
         // The rows come in the order shown, which is the file's.
         let mut position = 0;
         scan.run(bytes, dialect, |step| {
-            let Step::Record(_, reader) = step else {
+            let Step::Record(row, reader) = step else {
                 return;
             };
-            let cell = |column| reader.fields().nth(column).unwrap_or_default();
-            if !shown
-                .matcher
-                .as_ref()
-                .is_none_or(|matcher| matcher.passes(cell))
-            {
+            if !shown.overlay.passes(shown.matcher.as_ref(), row, reader) {
                 return;
             }
             if range.holds(position) {
-                visit(position - range.first_row, reader);
+                visit(position - range.first_row, row, reader);
             }
             position += 1;
             if range.last_row.is_some_and(|last| position > last) {
@@ -312,7 +313,7 @@ fn walk(
         if let Step::Record(row, reader) = step
             && let Some(&slot) = slots.get(row).filter(|&&slot| slot != u32::MAX)
         {
-            visit(slot as usize, reader);
+            visit(slot as usize, row, reader);
             left -= 1;
             if left == 0 {
                 scan.cancel();
@@ -401,6 +402,7 @@ mod tests {
         Shown {
             matcher: None,
             order: Some(order.into()),
+            ..Shown::default()
         }
     }
 
@@ -423,6 +425,7 @@ mod tests {
         let filtered = Shown {
             matcher: Some(rio()),
             order: None,
+            ..Shown::default()
         };
         assert_eq!(
             copied(TEXT, filtered, range((1, Some(1)), (0, 1))),
@@ -452,6 +455,7 @@ mod tests {
         let filtered = Shown {
             matcher: Some(rio()),
             order: None,
+            ..Shown::default()
         };
         let tally = measured(TEXT, filtered, range((0, None), (0, 0)));
         assert_eq!((tally.count, tally.sum.text().as_deref()), (2, Some("5")));
@@ -528,7 +532,7 @@ mod tests {
             shown,
             range,
             &scan,
-            |slot, reader| {
+            |slot, _, reader| {
                 let first = reader.fields().next().unwrap_or_default();
                 visited.push((slot, String::from_utf8_lossy(first).into_owned()));
             },

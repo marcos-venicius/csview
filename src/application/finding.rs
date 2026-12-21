@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 
 use super::ports::ByteSource;
-use super::scan::{Scan, Step};
+use super::scan::{Overlay, Scan, Step};
 use crate::domain::dialect::Dialect;
 use crate::domain::filter::Matcher;
 use crate::domain::find::{Finder, Hits};
@@ -41,6 +41,8 @@ pub struct Shown {
     /// The order of the rows shown, by number in the file, when sorted;
     /// the file's order without it.
     pub order: Option<Arc<[u32]>>,
+    /// The user's changes.
+    pub overlay: Overlay,
 }
 
 impl Finding {
@@ -102,13 +104,9 @@ fn find(bytes: &[u8], dialect: Dialect, shown: &Shown, finder: &Finder, shared: 
     let mut position = 0;
     shared.scan.run(bytes, dialect, |step| match step {
         Step::Record(row, reader) => {
-            let cell = |column| reader.fields().nth(column).unwrap_or_default();
-            if shown
-                .matcher
-                .as_ref()
-                .is_none_or(|matcher| matcher.passes(cell))
-            {
-                let cells = finder.columns(reader.fields()).len();
+            let overlay = &shown.overlay;
+            if overlay.passes(shown.matcher.as_ref(), row, reader) {
+                let cells = finder.columns(overlay.fields(row, reader)).len();
                 if shown.order.is_some() {
                     found.push(row, cells);
                 } else {
@@ -253,6 +251,7 @@ mod tests {
         let shown = Shown {
             matcher: Some(matcher),
             order: None,
+            ..Shown::default()
         };
         let (finding, _) = found(TEXT, shown, "a");
         let hits = finding.hits().unwrap();
@@ -270,6 +269,7 @@ mod tests {
         let shown = Shown {
             matcher: None,
             order: Some(Arc::from([3, 2, 0].as_slice())),
+            ..Shown::default()
         };
         let (finding, _) = found(TEXT, shown, "a");
         let hits = finding.hits().unwrap();

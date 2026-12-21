@@ -43,6 +43,24 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ),
     ("/dom/findbar.js", JS, include_bytes!("page/dom/findbar.js")),
     (
+        "/dom/celleditor.js",
+        JS,
+        include_bytes!("page/dom/celleditor.js"),
+    ),
+    ("/dom/unheld.js", JS, include_bytes!("page/dom/unheld.js")),
+    (
+        "/dom/scroller.js",
+        JS,
+        include_bytes!("page/dom/scroller.js"),
+    ),
+    (
+        "/lib/scrolling.js",
+        JS,
+        include_bytes!("page/lib/scrolling.js"),
+    ),
+    ("/lib/editing.js", JS, include_bytes!("page/lib/editing.js")),
+    ("/lib/help.js", JS, include_bytes!("page/lib/help.js")),
+    (
         "/dom/copyconfirm.js",
         JS,
         include_bytes!("page/dom/copyconfirm.js"),
@@ -223,7 +241,7 @@ mod tests {
         );
         assert_eq!(
             embedded_json(&page, "shortcuts")[0],
-            serde_json::json!(["move", ["↑ ↓ ← →"]])
+            serde_json::json!(["move", ["↑ ↓ ← →"], "grid"])
         );
     }
 

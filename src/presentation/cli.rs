@@ -438,11 +438,12 @@ mod tests {
         assert_eq!(lines[3], "Usage:");
         assert_eq!(lines[4], "  csview [options] [file ...]");
         assert_eq!(lines[6], "Options:");
-        assert!(text.contains("\n  --no-header           The first row is data, not a header\n"));
+        assert!(text.contains("\n  --no-header             The first row is data, not a header\n"));
         assert!(text.contains("\n\nShortcuts:\n"));
         // The widest keys set the column.
-        assert!(text.contains("\n  Ctrl+Home / Ctrl+End  First or last cell\n"));
-        assert!(text.ends_with("  F1                    Shortcut help\n"));
+        assert!(text.contains("\n  Alt+Enter / Ctrl+Enter  New line in the cell\n"));
+        assert!(text.contains("\n  Ctrl+Home / Ctrl+End    First or last cell\n"));
+        assert!(text.ends_with("  F1                      Shortcut help\n"));
         assert_eq!(lines.len(), 7 + OPTIONS.len() + 2 + SHORTCUTS.len());
     }
 
@@ -450,6 +451,6 @@ mod tests {
     fn usage_is_translated() {
         let text = usage(&Strings::new(Language::PtBr));
         assert!(text.contains("\nOpções:\n"));
-        assert!(text.contains("  Ctrl+O                Abrir arquivo\n"));
+        assert!(text.contains("  Ctrl+O                  Abrir arquivo\n"));
     }
 }

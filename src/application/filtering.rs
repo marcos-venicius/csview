@@ -6,7 +6,7 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 use std::thread::{self, JoinHandle};
 
 use super::ports::ByteSource;
-use super::scan::{Scan, Step};
+use super::scan::{Overlay, Scan, Step};
 use crate::domain::dialect::Dialect;
 use crate::domain::filter::Matcher;
 use crate::domain::rows::RowSet;
@@ -49,11 +49,16 @@ impl Filtering {
     /// Starts looking through the data rows of `source`, read as `dialect`
     /// says, for those that pass `matcher`.
     #[must_use]
-    pub fn start(source: Arc<dyn ByteSource>, dialect: Dialect, matcher: Matcher) -> Self {
+    pub fn start(
+        source: Arc<dyn ByteSource>,
+        dialect: Dialect,
+        matcher: Matcher,
+        overlay: Overlay,
+    ) -> Self {
         let shared = Arc::new(Shared::new(dialect.encoding.preamble_len()));
         let worker = {
             let shared = Arc::clone(&shared);
-            thread::spawn(move || scan(source.bytes(), dialect, &matcher, &shared))
+            thread::spawn(move || scan(source.bytes(), dialect, &matcher, &overlay, &shared))
         };
         Self {
             shared,
@@ -110,11 +115,11 @@ impl Drop for Filtering {
 }
 
 /// Keeps the rows of `bytes` that pass `matcher`, a batch at a time.
-fn scan(bytes: &[u8], dialect: Dialect, matcher: &Matcher, shared: &Shared) {
+fn scan(bytes: &[u8], dialect: Dialect, matcher: &Matcher, overlay: &Overlay, shared: &Shared) {
     let mut found = Vec::new();
     shared.scan.run(bytes, dialect, |step| match step {
         Step::Record(row, reader) => {
-            if matcher.passes(|column| reader.fields().nth(column).unwrap_or_default()) {
+            if overlay.passes(Some(matcher), row, reader) {
                 found.push(row);
             }
         }
@@ -157,7 +162,13 @@ mod tests {
 
     fn scanned(text: &str, has_header: bool, matcher: &Matcher) -> Shared {
         let shared = Shared::new(0);
-        scan(text.as_bytes(), dialect(has_header), matcher, &shared);
+        scan(
+            text.as_bytes(),
+            dialect(has_header),
+            matcher,
+            &Overlay::default(),
+            &shared,
+        );
         shared
     }
 
@@ -193,6 +204,7 @@ mod tests {
             Arc::new(text.as_bytes().to_vec()),
             dialect(true),
             containing(0, "ana"),
+            Overlay::default(),
         );
         let deadline = Instant::now() + Duration::from_secs(5);
         while !filtering.progress().complete {
@@ -244,6 +256,7 @@ mod tests {
             b"\xEF\xBB\xBFana\n",
             dialect,
             &containing(0, "ana"),
+            &Overlay::default(),
             &shared,
         );
         assert_eq!(found(&shared), [(0, 1)]);
@@ -260,6 +273,7 @@ mod tests {
             Arc::new(b"\xEF\xBB\xBFana\nbob\n".to_vec()),
             dialect,
             containing(0, "ana"),
+            Overlay::default(),
         );
         assert_eq!(
             finished(&filtering),
@@ -278,6 +292,7 @@ mod tests {
             Arc::new(text.into_bytes()),
             dialect(false),
             containing(0, "ana"),
+            Overlay::default(),
         );
         let shared = Arc::clone(&filtering.shared);
         drop(filtering);
@@ -302,6 +317,7 @@ mod tests {
             parity(10).as_bytes(),
             dialect(true),
             &containing(1, "odd"),
+            &Overlay::default(),
             &shared,
         );
         assert_eq!(found(&shared), []);
@@ -328,6 +344,7 @@ mod tests {
             Arc::new(text.clone().into_bytes()),
             dialect(true),
             containing(1, "odd"),
+            Overlay::default(),
         );
         let progress = finished(&filtering);
         assert_eq!(

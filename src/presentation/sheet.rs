@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -11,12 +12,14 @@ use super::filters::{self, FilterRequest, Problem};
 use super::finds::FindRequest;
 use super::ipc::View;
 use super::sorts::{self, SortRequest};
-use super::view::{self, Description};
+use super::view::{self, Description, Editing};
 use crate::application::counting::{CountProgress, CountRequest, Counting};
 use crate::application::document::{ColumnProfile, Document, Progress};
+use crate::application::editing::{Editor, Unheld};
 use crate::application::filtering::{FilterProgress, Filtering};
 use crate::application::finding::{FindProgress, Finding, Shown};
 use crate::application::options::FileOptions;
+use crate::application::scan::Overlay;
 use crate::application::selecting::{
     Copied, Copying, Measuring, Numbers, Range, SelectionProgress, cells_in, tally_row,
 };
@@ -25,6 +28,8 @@ use crate::application::sorting::{SortProgress, Sorting};
 use crate::application::tabs::Tabs;
 use crate::application::zoom::Zoom;
 use crate::domain::collate::Collation;
+use crate::domain::dialect::Dialect;
+use crate::domain::edits::{Edits, RowMask};
 use crate::domain::filter::Matcher;
 use crate::domain::find::{Finder, Found, Hits, Place, Step};
 use crate::domain::tally::Tally;
@@ -100,6 +105,13 @@ pub struct Sheet {
     copying: Option<Copying>,
     /// How far the copy had got when the page was last told.
     copy_told: Option<SelectionProgress>,
+    /// The cells the user changed, and their history (FR-33, FR-45).
+    editor: Editor,
+    /// The changes the filter shown saw when it ran (FR-46).
+    seen: Arc<Edits>,
+    /// Counts the changes to the cells, so that the page reads its rows
+    /// again.
+    edited: u64,
 }
 
 /// The count and the sum of a selection.
@@ -134,6 +146,7 @@ struct Sent {
     find: Option<FindProgress>,
     generation: u64,
     revision: u64,
+    edited: u64,
 }
 
 /// Rows for the grid: their cells, and their numbers in the file (from 0)
@@ -154,6 +167,7 @@ impl Sheet {
     /// `options`.
     #[must_use]
     pub fn new(path: PathBuf, document: Document, options: FileOptions) -> Self {
+        let editor = Editor::new(document.dialect().encoding);
         Self {
             path,
             document,
@@ -181,6 +195,9 @@ impl Sheet {
             measure_told: None,
             copying: None,
             copy_told: None,
+            editor,
+            seen: Arc::default(),
+            edited: 0,
         }
     }
 
@@ -234,6 +251,7 @@ impl Sheet {
             find: self.finding.as_ref().map(Finding::progress),
             generation: self.generation,
             revision: self.revision,
+            edited: self.edited,
         };
         if self.sent == Some(sent) {
             return None;
@@ -241,7 +259,11 @@ impl Sheet {
         self.sent = Some(sent);
         let profiles = self.profiles();
         Some(view::document(&Description {
-            dialect: self.document.dialect(),
+            // The encoding it is to be saved in, once a cell needed UTF-8.
+            dialect: Dialect {
+                encoding: self.editor.encoding(),
+                ..self.document.dialect()
+            },
             header: self.document.header(),
             progress: &sent.progress,
             found: self.document.profiles(),
@@ -261,6 +283,12 @@ impl Sheet {
             }),
             options: self.options,
             generation: sent.generation,
+            editing: Editing {
+                revision: self.edited,
+                modified: self.editor.is_modified(),
+                undo: self.editor.can_undo(),
+                redo: self.editor.can_redo(),
+            },
         }))
     }
 
@@ -375,7 +403,137 @@ impl Sheet {
         Shown {
             matcher: self.matcher.clone(),
             order: self.sorted.as_ref().and_then(Sorting::shared_order),
+            overlay: self.overlay(),
         }
+    }
+
+    /// The user's changes, as a background job reads the file through them.
+    fn overlay(&self) -> Overlay {
+        Overlay {
+            seen: Arc::clone(&self.seen),
+            edits: Arc::clone(self.editor.edits()),
+        }
+    }
+
+    /// Whether the file has changes not saved (FR-12, FR-51).
+    #[must_use]
+    pub fn is_modified(&self) -> bool {
+        self.editor.is_modified()
+    }
+
+    /// The row of the file at `position` among the rows shown, once known.
+    fn file_row(&self, position: usize) -> Option<usize> {
+        if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
+            return order.get(position).map(|&row| row as usize);
+        }
+        if let Some(filter) = &self.filter {
+            return filter.runs(position, 1)?.first().map(|&(row, _)| row);
+        }
+        (position < self.document.progress().rows).then_some(position)
+    }
+
+    /// Writes `text` into the cell at `column` of the row at `position`
+    /// among those shown (FR-33), and says whether it could be: a row not
+    /// read yet cannot. Characters the file's encoding cannot hold are dealt
+    /// with as `unheld` says.
+    ///
+    /// # Errors
+    ///
+    /// Without `unheld`, the characters the encoding cannot hold: nothing
+    /// is written until the user chooses.
+    pub fn write(
+        &mut self,
+        position: usize,
+        column: usize,
+        text: &str,
+        unheld: Option<Unheld>,
+    ) -> Result<bool, Vec<char>> {
+        let Some(row) = self.file_row(position) else {
+            return Ok(false);
+        };
+        self.editor.write(row, column, text, unheld)?;
+        self.changed();
+        Ok(true)
+    }
+
+    /// Clears the cells of `range` (FR-33), and says whether it could: not
+    /// while the rows it covers are still being found.
+    pub fn clear(&mut self, range: &Range) -> bool {
+        let Some(rows) = self.mask(range) else {
+            return false;
+        };
+        self.editor
+            .clear(rows, range.first_column..range.last_column + 1);
+        self.changed();
+        true
+    }
+
+    /// The rows of the file at the places of `range` among those shown, once
+    /// known.
+    fn mask(&self, range: &Range) -> Option<RowMask> {
+        if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
+            let end = range
+                .last_row
+                .map_or(order.len(), |last| last.saturating_add(1).min(order.len()));
+            let rows = order.get(range.first_row..end)?;
+            return Some(RowMask::of(rows.iter().map(|&row| row as usize)));
+        }
+        if let Some(filter) = &self.filter {
+            let end = match range.last_row {
+                Some(last) => last.saturating_add(1),
+                None => self.shown_count()?,
+            };
+            let runs = filter.runs(range.first_row, end.saturating_sub(range.first_row))?;
+            return Some(RowMask::of(
+                runs.iter().flat_map(|&(start, count)| start..start + count),
+            ));
+        }
+        // Every row from the first, read yet or not, when the range goes to
+        // the end.
+        let end = range
+            .last_row
+            .map_or(usize::MAX, |last| last.saturating_add(1));
+        Some(RowMask::Span(range.first_row..end))
+    }
+
+    /// Takes back the last change (FR-45), and says where the cell it was
+    /// about is shown now: its place among the rows shown, or the first
+    /// shown after it, and its column.
+    pub fn undo(&mut self) -> Option<(usize, usize)> {
+        let spot = self.editor.undo();
+        self.changed();
+        self.place_of(spot?)
+    }
+
+    /// Makes again the last change undone, as [`Sheet::undo`] says.
+    pub fn redo(&mut self) -> Option<(usize, usize)> {
+        let spot = self.editor.redo();
+        self.changed();
+        self.place_of(spot?)
+    }
+
+    /// Where the cell at `row` of the file and `column` is shown.
+    fn place_of(&self, (row, column): (usize, usize)) -> Option<(usize, usize)> {
+        self.position_of(row)
+            .map(|(position, _)| (position, column))
+    }
+
+    /// The cells changed: what was worked out from them is worked out again.
+    /// The filter and the sort stay as they are until they run again
+    /// (FR-46).
+    fn changed(&mut self) {
+        self.edited += 1;
+        if self.finder.is_some() {
+            self.start_find();
+        }
+        if let Some(measure) = &self.measure {
+            let (id, range, language) = (measure.id, measure.range, measure.language);
+            let numbers = measure.numbers.clone();
+            self.measure_told = None;
+            self.measure = Some(self.measuring(id, range, numbers, language));
+        }
+        self.counting = None;
+        self.counted = None;
     }
 
     /// How many rows are shown, once that is known.
@@ -555,7 +713,10 @@ impl Sheet {
             return;
         };
         let criteria = sorts::criteria(&self.sort, &profiles, self.language);
-        self.sorting = Some(self.document.sort(self.matcher.clone(), criteria));
+        self.sorting = Some(
+            self.document
+                .sort(self.matcher.clone(), criteria, self.overlay()),
+        );
     }
 
     /// Filters the rows as `requests` say, a column's numbers and dates read
@@ -641,6 +802,7 @@ impl Sheet {
             column,
             matcher,
             collation: choices::collation(kind, language),
+            overlay: Overlay::now(Arc::clone(self.editor.edits())),
         }));
     }
 
@@ -679,7 +841,9 @@ impl Sheet {
     /// filter shown so far stops at once.
     fn set_filter(&mut self, matcher: Option<Matcher>) {
         self.filter = None;
-        self.filter = matcher.map(|matcher| self.document.filter(matcher));
+        self.seen = Arc::clone(self.editor.edits());
+        let overlay = Overlay::now(Arc::clone(&self.seen));
+        self.filter = matcher.map(|matcher| self.document.filter(matcher, overlay));
         self.generation += 1;
     }
 
@@ -703,8 +867,23 @@ impl Sheet {
         Some(rows)
     }
 
-    /// [`Sheet::rows`], without the matches of a search.
+    /// [`Sheet::rows`], without the matches of a search, with the user's
+    /// changes.
     fn shown_rows(&self, first: usize, count: usize) -> Option<Rows> {
+        let mut rows = self.read_rows(first, count)?;
+        let edits = self.editor.edits();
+        for (index, cells) in rows.cells.iter_mut().enumerate() {
+            let row = rows
+                .numbers
+                .as_ref()
+                .map_or(first + index, |numbers| numbers[index]);
+            edits.patch(row, cells);
+        }
+        Some(rows)
+    }
+
+    /// [`Sheet::shown_rows`] as the file has them.
+    fn read_rows(&self, first: usize, count: usize) -> Option<Rows> {
         if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
             let shown = order
                 .iter()
@@ -792,8 +971,9 @@ pub fn strip(tabs: &Tabs<Sheet>) -> Value {
                 "id": tab.id(),
                 "name": sheet.name(),
                 "path": sheet.path().display().to_string(),
+                "modified": sheet.is_modified(),
             }),
-            None => json!({ "id": tab.id(), "name": null, "path": null }),
+            None => json!({ "id": tab.id(), "name": null, "path": null, "modified": false }),
         })
         .collect()
 }
@@ -805,6 +985,8 @@ mod tests {
 
     use super::*;
     use crate::domain::detect::Overrides;
+    use crate::domain::dialect::Encoding;
+    use crate::domain::index::STRIDE;
 
     fn sheet(path: &str, bytes: &[u8]) -> Sheet {
         let document = Document::open(Arc::new(bytes.to_vec()), &Overrides::default()).unwrap();
@@ -855,6 +1037,7 @@ mod tests {
             find: sheet.finding.as_ref().map(Finding::progress),
             generation: sheet.generation,
             revision: sheet.revision,
+            edited: sheet.edited,
         };
         change(&mut sent);
         sent
@@ -1050,6 +1233,8 @@ mod tests {
         sheet.choose_type(1, Some(american), EnUs).unwrap();
         let after = json!([{ "column": 1, "rule": { "kind": "number", "order": "gt", "value": "1,000.5" } }]);
         sheet.apply(requests(after), EnUs).unwrap();
+        // The filter done, nothing is left to tell the page after this.
+        filtered(&sheet);
         sheet.update();
         let brazilian = TypeChoice {
             format: FormatRequest::Brazilian,
@@ -1663,14 +1848,307 @@ mod tests {
     #[test]
     fn the_strip() {
         let mut tabs = Tabs::new();
-        tabs.active_mut().content = Some(sheet("/data/a.csv", b"id\n"));
+        tabs.active_mut().content = Some(sheet("/data/a.csv", b"id\n1\n"));
         tabs.add(None);
         assert_eq!(
             strip(&tabs),
             json!([
-                { "id": 1, "name": "a.csv", "path": "/data/a.csv" },
-                { "id": 2, "name": null, "path": null },
+                { "id": 1, "name": "a.csv", "path": "/data/a.csv", "modified": false },
+                { "id": 2, "name": null, "path": null, "modified": false },
             ])
         );
+        tabs.select(0);
+        let first = tabs.active_mut().content.as_mut().unwrap();
+        indexed(first);
+        first.write(0, 0, "2", None).unwrap();
+        assert_eq!(strip(&tabs)[0]["modified"], true);
+    }
+
+    /// Every cell of every row the sheet shows.
+    fn cells(sheet: &Sheet) -> Vec<Vec<String>> {
+        filtered_if_any(sheet);
+        sheet.rows(0, 100).expect("the rows").cells
+    }
+
+    #[test]
+    fn an_edit_shows_in_the_rows_and_is_undone() {
+        let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n2,Belem\n");
+        indexed(&sheet);
+        assert!(!sheet.is_modified());
+        assert_eq!(sheet.write(1, 1, "Natal", None), Ok(true));
+        assert_eq!(cells(&sheet), [["1", "Rio"], ["2", "Natal"]]);
+        assert!(sheet.is_modified());
+        // A cell past the row's end makes the row longer.
+        assert_eq!(sheet.write(0, 3, "x", None), Ok(true));
+        assert_eq!(cells(&sheet)[0], ["1", "Rio", "", "x"]);
+        // A row not read yet cannot be written.
+        assert_eq!(sheet.write(2, 0, "3", None), Ok(false));
+        assert_eq!(sheet.undo(), Some((0, 3)));
+        assert_eq!(sheet.undo(), Some((1, 1)));
+        assert_eq!(cells(&sheet), [["1", "Rio"], ["2", "Belem"]]);
+        assert!(!sheet.is_modified());
+        assert_eq!(sheet.undo(), None);
+        assert_eq!(sheet.redo(), Some((1, 1)));
+        assert_eq!(cells(&sheet)[1], ["2", "Natal"]);
+    }
+
+    #[test]
+    fn the_page_hears_of_each_change() {
+        let mut sheet = sheet("a.csv", b"id\n1\n");
+        indexed(&sheet);
+        let before = sheet.update().unwrap();
+        assert_eq!(
+            before["edits"],
+            json!({ "revision": 0, "modified": false, "undo": false, "redo": false })
+        );
+        sheet.write(0, 0, "2", None).unwrap();
+        assert_eq!(
+            sheet.update().unwrap()["edits"],
+            json!({ "revision": 1, "modified": true, "undo": true, "redo": false })
+        );
+        sheet.undo();
+        assert_eq!(
+            sheet.update().unwrap()["edits"],
+            json!({ "revision": 2, "modified": false, "undo": false, "redo": true })
+        );
+        assert_eq!(sheet.update(), None);
+    }
+
+    #[test]
+    fn an_edit_lands_on_the_row_shown_there() {
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n2,\n3,Belem\n4,Natal\n");
+        indexed(&sheet);
+        // Filtered: the second row shown is the file's third.
+        let some = json!([{ "column": 1, "rule": { "kind": "not-empty" } }]);
+        sheet.apply(requests(some), EnUs).unwrap();
+        filtered(&sheet);
+        sheet.write(1, 1, "Recife", None).unwrap();
+        assert_eq!(cells(&sheet)[1], ["3", "Recife"]);
+        // Sorted, from the last: the first row shown is the file's fourth.
+        sheet.set_sort(sort_by(0, "descending"), EnUs);
+        sorted(&mut sheet);
+        sheet.write(0, 1, "Manaus", None).unwrap();
+        assert_eq!(
+            cells(&sheet),
+            [["4", "Manaus"], ["3", "Recife"], ["1", "Rio"]]
+        );
+        // Undone, the cursor goes where the cell is shown.
+        assert_eq!(sheet.undo(), Some((0, 1)));
+        assert_eq!(sheet.undo(), Some((1, 1)));
+    }
+
+    #[test]
+    fn an_edited_row_stays_shown_until_the_filter_runs_again() {
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n2,\n3,Belem\n");
+        indexed(&sheet);
+        let some = json!([{ "column": 1, "rule": { "kind": "not-empty" } }]);
+        sheet.apply(requests(some.clone()), EnUs).unwrap();
+        assert_eq!(shown(&sheet), ["1", "3"]);
+        sheet.write(0, 1, "", None).unwrap();
+        assert_eq!(cells(&sheet), [["1", ""], ["3", "Belem"]], "still shown");
+        // Work over the rows shown still finds it, in its place.
+        sheet.find(Some(looking_for("3", false))).unwrap();
+        searched(&mut sheet);
+        let hit = sheet.find_step(
+            Place {
+                position: 0,
+                column: 0,
+            },
+            Step::Next,
+        );
+        assert_eq!(hit.map(|found| found.place.position), Some(1));
+        // So does a sort, until the filter runs again.
+        sheet.set_sort(sort_by(0, "descending"), EnUs);
+        sorted(&mut sheet);
+        assert_eq!(shown(&sheet), ["3", "1"]);
+        sheet.apply(requests(some), EnUs).unwrap();
+        sorted(&mut sheet);
+        assert_eq!(shown(&sheet), ["3"]);
+        // A filter that runs now reads the cells as they are.
+        sheet.write(0, 1, "Natal", None).unwrap();
+        sheet.apply(requests(json!([{ "column": 1, "rule": { "kind": "text", "test": "contains", "text": "nat", "sensitive": false } }])), EnUs).unwrap();
+        sorted(&mut sheet);
+        assert_eq!(shown(&sheet), ["3"]);
+    }
+
+    #[test]
+    fn a_sort_that_runs_again_reads_the_cells_as_they_are() {
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"id,city\n1,Belem\n2,Rio\n");
+        indexed(&sheet);
+        sheet.set_sort(sort_by(1, "ascending"), EnUs);
+        sorted(&mut sheet);
+        assert_eq!(shown(&sheet), ["1", "2"]);
+        sheet.write(0, 1, "Sao Paulo", None).unwrap();
+        assert_eq!(shown(&sheet), ["1", "2"], "in place until sorted again");
+        sheet.set_sort(sort_by(1, "ascending"), EnUs);
+        sorted(&mut sheet);
+        assert_eq!(shown(&sheet), ["2", "1"]);
+    }
+
+    #[test]
+    fn a_search_finds_what_was_written() {
+        let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n2,Belem\n");
+        indexed(&sheet);
+        sheet.find(Some(looking_for("natal", false))).unwrap();
+        assert_eq!(searched(&mut sheet)["find"]["total"], 0);
+        sheet.write(1, 1, "Natal", None).unwrap();
+        assert_eq!(searched(&mut sheet)["find"]["total"], 1);
+        assert_eq!(sheet.rows(0, 2).unwrap().found, Some(vec![vec![], vec![1]]));
+    }
+
+    #[test]
+    fn the_selection_is_counted_again_after_an_edit() {
+        use crate::application::settings::Language::EnUs;
+        let mut small = sheet("a.csv", b"v\n1\n2\n");
+        indexed(&small);
+        small.select(1, Some(block((0, None), (0, 0))), EnUs);
+        assert_eq!(measured(&mut small)["sum"], "3");
+        small.write(0, 0, "10", None).unwrap();
+        assert_eq!(measured(&mut small)["sum"], "12");
+        // In the background too.
+        let text = format!("v\n{}", "1\n".repeat(AT_ONCE + 1));
+        let mut large = sheet("b.csv", text.as_bytes());
+        indexed(&large);
+        large.select(1, Some(block((0, None), (0, 0))), EnUs);
+        large.write(0, 0, "", None).unwrap();
+        assert!(!at_once(&large));
+        assert_eq!(measured(&mut large)["sum"], AT_ONCE.to_string());
+    }
+
+    #[test]
+    fn a_copy_holds_what_was_written() {
+        let mut small = sheet("a.csv", b"id,city\n1,Rio\n");
+        indexed(&small);
+        small.write(0, 1, "Natal", None).unwrap();
+        assert_eq!(
+            small.copy(block((0, None), (0, 1))),
+            Some(("1\tNatal".to_owned(), 1))
+        );
+        let text = format!("n\n{}", "7\n".repeat(AT_ONCE + 1));
+        let mut large = sheet("b.csv", text.as_bytes());
+        indexed(&large);
+        large.write(AT_ONCE, 0, "8", None).unwrap();
+        assert_eq!(large.copy(block((0, None), (0, 0))), None);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let copied = loop {
+            if let Some(copied) = large.take_copied() {
+                break copied;
+            }
+            assert!(Instant::now() < deadline, "the copy never finished");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(copied.0.ends_with("7\n8"));
+    }
+
+    #[test]
+    fn the_values_counted_are_those_written() {
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"city\nRio\nRio\n");
+        indexed(&sheet);
+        sheet.write(0, 0, "Natal", None).unwrap();
+        sheet.count_values(Some(0), EnUs);
+        let values = counted(&mut sheet);
+        assert_eq!(values["values"], json!([["Natal", 1], ["Rio", 1]]));
+        // An edit drops a count made before it.
+        sheet.write(1, 0, "Natal", None).unwrap();
+        assert_eq!(sheet.update_values(), None);
+    }
+
+    #[test]
+    fn clears_a_block_of_the_rows_shown() {
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet(
+            "a.csv",
+            b"id,city,uf\n1,Rio,RJ\n2,,SP\n3,Belem,PA\n4,Natal,RN\n",
+        );
+        indexed(&sheet);
+        assert!(sheet.clear(&block((1, Some(2)), (1, 2))));
+        assert_eq!(
+            cells(&sheet),
+            [
+                ["1", "Rio", "RJ"],
+                ["2", "", ""],
+                ["3", "", ""],
+                ["4", "Natal", "RN"]
+            ]
+        );
+        assert_eq!(sheet.undo(), Some((1, 1)));
+        // Filtered: the rows shown, not those between them.
+        sheet.set_filter(Some(not_empty(&sheet, 1)));
+        filtered(&sheet);
+        assert!(sheet.clear(&block((1, None), (2, 2))));
+        sheet.set_filter(None);
+        assert_eq!(
+            cells(&sheet),
+            [
+                ["1", "Rio", "RJ"],
+                ["2", "", "SP"],
+                ["3", "Belem", ""],
+                ["4", "Natal", ""]
+            ]
+        );
+        // Sorted: the rows shown there, wherever they are in the file.
+        sheet.set_sort(sort_by(0, "descending"), EnUs);
+        sorted(&mut sheet);
+        assert!(sheet.clear(&block((0, Some(0)), (0, 0))));
+        assert!(sheet.clear(&block((2, None), (1, 1))));
+        sheet.set_sort(Vec::new(), EnUs);
+        assert_eq!(
+            cells(&sheet),
+            [
+                ["1", "", "RJ"],
+                ["2", "", "SP"],
+                ["3", "Belem", ""],
+                ["", "Natal", ""]
+            ]
+        );
+        // Down to the end, rows read later included.
+        assert!(sheet.clear(&block((0, None), (2, 2))));
+        assert_eq!(cells(&sheet)[0], ["1", "", ""]);
+    }
+
+    #[test]
+    fn a_block_waits_for_the_filter_to_find_its_rows() {
+        let text = format!("n\n{}", "7\n".repeat(STRIDE * 40));
+        let mut sheet = sheet("a.csv", text.as_bytes());
+        indexed(&sheet);
+        sheet.set_filter(Some(not_empty(&sheet, 0)));
+        // Down to the end of a filter still running: not yet.
+        let running = sheet
+            .filter
+            .as_ref()
+            .is_some_and(|filter| !filter.progress().complete);
+        if running {
+            assert!(!sheet.clear(&block((0, None), (0, 0))));
+        }
+        filtered(&sheet);
+        assert!(sheet.clear(&block((0, None), (0, 0))));
+        assert_eq!(sheet.rows(STRIDE * 40 - 1, 1).unwrap().cells, [[""]]);
+    }
+
+    #[test]
+    fn a_character_the_file_cannot_hold_waits_for_a_choice() {
+        let mut sheet = sheet("a.csv", b"id,nome\n1,Jos\xe9\n");
+        indexed(&sheet);
+        assert_eq!(sheet.document.dialect().encoding, Encoding::Windows1252);
+        assert_eq!(sheet.write(0, 1, "José →", None), Err(vec!['→']));
+        assert!(!sheet.is_modified());
+        assert_eq!(sheet.write(0, 1, "José →", Some(Unheld::Keep)), Ok(true));
+        assert_eq!(cells(&sheet)[0], ["1", "José ?"]);
+        assert_eq!(sheet.update().unwrap()["encoding"], "windows-1252");
+        assert_eq!(sheet.write(0, 1, "José →", Some(Unheld::Switch)), Ok(true));
+        assert_eq!(cells(&sheet)[0], ["1", "José →"]);
+        assert_eq!(
+            sheet.update().unwrap()["encoding"],
+            "utf-8",
+            "saved as UTF-8"
+        );
+        sheet.undo();
+        assert_eq!(sheet.update().unwrap()["encoding"], "windows-1252");
+        sheet.redo();
+        assert_eq!(sheet.write(0, 1, "✓", None), Ok(true), "UTF-8 from then on");
     }
 }
