@@ -12,6 +12,7 @@ use super::sorts::SortRequest;
 use crate::application::options::FileOptions;
 use crate::application::settings::{Language, Theme};
 use crate::application::tabs::Scope;
+use crate::application::zoom::ZoomChange;
 
 /// Where the user was in a tab's grid, so that coming back to the tab finds
 /// it as it was left (FR-11). The page reports it as it changes.
@@ -189,6 +190,13 @@ pub enum Message {
         /// How to read it.
         options: FileOptions,
     },
+    /// Draw tab `tab`'s grid larger, smaller or at 100% (FR-57).
+    Zoom {
+        /// The tab's id.
+        tab: u64,
+        /// Which way.
+        change: ZoomChange,
+    },
 }
 
 /// The message in `body`, or `None` for anything that is not one.
@@ -296,6 +304,18 @@ mod tests {
             decode(r#"{"type":"go-to-row","tab":1,"row":41}"#),
             Some(Message::GoToRow { tab: 1, row: 41 })
         );
+    }
+
+    #[test]
+    fn decodes_the_zoom() {
+        assert_eq!(
+            decode(r#"{"type":"zoom","tab":3,"change":"in"}"#),
+            Some(Message::Zoom {
+                tab: 3,
+                change: ZoomChange::In
+            })
+        );
+        assert_eq!(decode(r#"{"type":"zoom","tab":3,"change":"up"}"#), None);
     }
 
     #[test]

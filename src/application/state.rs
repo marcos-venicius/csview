@@ -99,6 +99,7 @@ mod tests {
                 path: "/data/a.csv".into(),
                 opened: 1_766_000_000,
                 options: crate::application::options::FileOptions::default(),
+                zoom: crate::application::zoom::Zoom::default(),
             }],
         };
         let text = toml::to_string(&state).unwrap();

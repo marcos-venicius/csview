@@ -15,6 +15,9 @@ const NAMES = new Map([
   ["PageDown", "PgDn"],
 ]);
 
+/** The keys the table names, which are no character typed. */
+const NAMED = new Set(NAMES.values());
+
 /**
  * A combination such as "Ctrl+Shift+Z" or "Ctrl++".
  * @param {string} combo
@@ -58,15 +61,20 @@ export function keyName(key) {
 }
 
 /**
- * Whether a key event is the combination.
+ * Whether a key event is the combination. A sign or a digit ("Ctrl++",
+ * "Ctrl+0") is the character typed, which takes Shift on some keyboards and
+ * not on others, so Shift does not count for it.
  * @param {{key: string, ctrlKey: boolean, shiftKey: boolean, altKey: boolean}} event
  * @param {string} combo
  */
 export function matches(event, combo) {
   const wanted = parse(combo);
+  // A key with a name, or with letters in it ("F1", "L"), is the same key
+  // with Shift or without.
+  const typed = !NAMED.has(wanted.key) && wanted.key.toLowerCase() === wanted.key.toUpperCase();
   return (
     event.ctrlKey === wanted.ctrl &&
-    event.shiftKey === wanted.shift &&
+    (typed || event.shiftKey === wanted.shift) &&
     event.altKey === wanted.alt &&
     keyName(keyOf(event)) === wanted.key
   );

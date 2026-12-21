@@ -262,6 +262,7 @@ pub fn recent(list: &[Recent], size: impl Fn(&Path) -> Option<u64>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::zoom::Zoom;
     use crate::presentation::choices::KindRequest;
     use crate::presentation::filters::FormatRequest;
 
@@ -669,11 +670,13 @@ mod tests {
                 path: "/data/sales.csv".into(),
                 opened: 20,
                 options: FileOptions::default(),
+                zoom: Zoom::default(),
             },
             Recent {
                 path: "/data/locked.csv".into(),
                 opened: 10,
                 options: FileOptions::default(),
+                zoom: Zoom::default(),
             },
         ];
         let size = |path: &Path| (path == Path::new("/data/sales.csv")).then_some(1234);

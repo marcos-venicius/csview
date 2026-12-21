@@ -90,6 +90,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         JS,
         include_bytes!("page/lib/viewport.js"),
     ),
+    ("/lib/zoom.js", JS, include_bytes!("page/lib/zoom.js")),
     (
         "/csview.svg",
         "image/svg+xml",

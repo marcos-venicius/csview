@@ -52,6 +52,22 @@ test("matches only the exact modifiers", () => {
   assert.ok(matches(press("Escape"), "Esc"));
 });
 
+test("a sign or a digit matches with or without Shift", () => {
+  // "+" is Shift+= on a US or ABNT2 keyboard, and a key of its own on the keypad.
+  assert.ok(matches(press("+", { ctrl: true, shift: true }), "Ctrl++"));
+  assert.ok(matches(press("+", { ctrl: true }), "Ctrl++"));
+  assert.ok(matches(press("0", { ctrl: true, shift: true }), "Ctrl+0"));
+  assert.ok(!matches(press("+"), "Ctrl++"));
+  assert.ok(!matches(press("+", { ctrl: true, alt: true }), "Ctrl++"));
+  assert.ok(!matches(press("=", { ctrl: true }), "Ctrl++"));
+  // A letter is the same key whatever Shift does to it: Shift still counts.
+  assert.ok(!matches(press("L", { ctrl: true }), "Ctrl+Shift+L"));
+  assert.ok(!matches(press("l", { ctrl: true, shift: true }), "Ctrl+L"));
+  // Nor is a key with a name, or with letters in its name, a sign.
+  assert.ok(!matches(press("ArrowDown", { alt: true, shift: true }), "Alt+↓"));
+  assert.ok(!matches(press("F1", { shift: true }), "F1"));
+});
+
 test("tooltips show the keys", () => {
   assert.equal(tooltip("Redo", ["Ctrl+Shift+Z", "Ctrl+Y"]), "Redo (Ctrl+Shift+Z / Ctrl+Y)");
   assert.equal(tooltip("Open", ["Ctrl+O"]), "Open (Ctrl+O)");

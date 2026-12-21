@@ -58,15 +58,18 @@ export function topFromThumb(position, total, visible, track) {
   return fraction * maxTop(total, visible);
 }
 
-/** How many rows a wheel event moves, from its delta and its unit. */
-export function wheelRows(delta, mode, pageRows) {
+/**
+ * How many rows a wheel event moves, from its delta and its unit, with the
+ * rows drawn at `zoom` (1 for 100%).
+ */
+export function wheelRows(delta, mode, pageRows, zoom) {
   switch (mode) {
     case 1: // lines
       return delta;
     case 2: // pages
       return delta * pageRows;
     default: // pixels
-      return delta / ROW_HEIGHT;
+      return delta / (ROW_HEIGHT * zoom);
   }
 }
 

@@ -553,11 +553,20 @@ kbd {
 #grid {
   display: grid;
   flex: 1;
-  grid-template-columns: var(--numbers-width, 64px) minmax(0, 1fr) 12px;
-  grid-template-rows: 32px minmax(0, 1fr);
+  grid-template-columns: calc(var(--numbers-width, 64px) * var(--zoom, 1)) minmax(0, 1fr) 12px;
+  grid-template-rows: calc(32px * var(--zoom, 1)) minmax(0, 1fr);
   position: relative;
   min-height: 0;
   font-size: 13px;
+}
+
+/* The file's zoom (FR-57) scales the grid's parts whole: text, rows,
+   columns. The scrollbar and the find bar keep their size. */
+#corner,
+#header,
+#numbers,
+#body {
+  zoom: var(--zoom, 1);
 }
 
 #corner,

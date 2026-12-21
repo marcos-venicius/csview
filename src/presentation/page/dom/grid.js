@@ -42,6 +42,7 @@ import {
   visibleRows,
   wheelRows,
 } from "../lib/viewport.js";
+import { wheelZoom, zoomText } from "../lib/zoom.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -77,6 +78,9 @@ export class Grid {
     this.send = send;
     this.frame = 0;
     this.report = 0;
+    /** The grid's zoom (1 for 100%), and the Ctrl + wheel left over. */
+    this.zoom = 1;
+    this.wheelRest = 0;
     this.measureTimer = 0;
     /** The number of the last selection Rust was asked to count. */
     this.selectionId = 0;
@@ -208,6 +212,19 @@ export class Grid {
         this.render();
       });
     }
+  }
+
+  /**
+   * Draws the grid at `percent` (FR-57). Its parts are scaled whole by CSS
+   * `zoom`, so their own sizes, in pixels before the zoom, stay as they are;
+   * only what the pointer gives, in pixels on screen, is divided by it.
+   */
+  setZoom(percent) {
+    this.zoom = percent / 100;
+    this.wheelRest = 0;
+    $("grid").style.setProperty("--zoom", String(this.zoom));
+    $("status-zoom").textContent = zoomText(this.t, percent);
+    this.schedule();
   }
 
   /** Rows that fit in the body, with a fraction for one cut in half. */
@@ -519,8 +536,8 @@ export class Grid {
     this.drag.x = x;
     this.drag.y = y;
     const body = $("body").getBoundingClientRect();
-    const row = rowAt(this.top, y - body.top, this.total);
-    const column = columnAt(this.offsets, x - body.left + $("body").scrollLeft);
+    const row = rowAt(this.top, (y - body.top) / this.zoom, this.total);
+    const column = columnAt(this.offsets, (x - body.left) / this.zoom + $("body").scrollLeft);
     const end = {
       row: this.drag.kind === "columns" ? this.selection.end.row : row,
       column: this.drag.kind === "rows" ? this.selection.end.column : column,
@@ -562,11 +579,20 @@ export class Grid {
     $("grid").addEventListener(
       "wheel",
       (event) => {
+        if (this.doc && event.ctrlKey) {
+          event.preventDefault();
+          const { change, rest } = wheelZoom(this.wheelRest, event.deltaY, event.deltaMode);
+          this.wheelRest = rest;
+          if (change) {
+            this.send({ type: "zoom", tab: this.tab, change });
+          }
+          return;
+        }
         if (!this.doc || event.shiftKey || Math.abs(event.deltaY) < Math.abs(event.deltaX)) {
           return;
         }
         event.preventDefault();
-        this.top += wheelRows(event.deltaY, event.deltaMode, Math.floor(this.visible()));
+        this.top += wheelRows(event.deltaY, event.deltaMode, Math.floor(this.visible()), this.zoom);
         this.schedule();
       },
       { passive: false },

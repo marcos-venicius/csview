@@ -23,6 +23,7 @@ use crate::application::selecting::{
 use crate::application::settings::Language;
 use crate::application::sorting::{SortProgress, Sorting};
 use crate::application::tabs::Tabs;
+use crate::application::zoom::Zoom;
 use crate::domain::collate::Collation;
 use crate::domain::filter::Matcher;
 use crate::domain::find::{Finder, Found, Hits, Place, Step};
@@ -51,6 +52,8 @@ pub struct Sheet {
     options: FileOptions,
     /// Where the user was, as the page last said.
     pub view: Option<View>,
+    /// How large its grid is drawn (FR-57).
+    pub zoom: Zoom,
     /// What the page was last told, if it is up to date.
     sent: Option<Sent>,
     /// The filter on the rows, while there is one.
@@ -156,6 +159,7 @@ impl Sheet {
             document,
             options,
             view: None,
+            zoom: Zoom::default(),
             sent: None,
             filter: None,
             matcher: None,

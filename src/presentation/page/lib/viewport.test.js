@@ -75,10 +75,11 @@ test("dragging the thumb", () => {
 });
 
 test("wheel deltas in each unit", () => {
-  assert.equal(wheelRows(ROW_HEIGHT * 3, 0, 20), 3);
-  assert.equal(wheelRows(-2, 1, 20), -2);
-  assert.equal(wheelRows(1, 2, 20), 20);
-  assert.equal(wheelRows(-1, 2, 20), -20);
+  assert.equal(wheelRows(ROW_HEIGHT * 3, 0, 20, 1), 3);
+  assert.equal(wheelRows(ROW_HEIGHT * 3, 0, 20, 1.5), 2);
+  assert.equal(wheelRows(-2, 1, 20, 2), -2);
+  assert.equal(wheelRows(1, 2, 20, 2), 20);
+  assert.equal(wheelRows(-1, 2, 20, 2), -20);
 });
 
 test("column offsets", () => {

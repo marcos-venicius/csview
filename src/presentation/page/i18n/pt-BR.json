@@ -222,5 +222,9 @@
   "copy.done": "{cells} células copiadas",
   "copy.done_one": "1 célula copiada",
   "copy.cancelled": "Cópia interrompida",
-  "action.clear_selection": "Limpar a seleção"
+  "action.clear_selection": "Limpar a seleção",
+  "action.zoom_in": "Aumentar o zoom",
+  "action.zoom_out": "Diminuir o zoom",
+  "action.zoom_reset": "Voltar o zoom a 100%",
+  "status.zoom": "{percent}%"
 }

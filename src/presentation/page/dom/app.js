@@ -87,6 +87,13 @@ function copySelection() {
   );
 }
 
+/** Asks Rust to draw the grid of the file shown larger, smaller or at 100%. */
+function zoom(change) {
+  if (grid.doc) {
+    send({ type: "zoom", tab: shown, change });
+  }
+}
+
 /** What each action does, for the actions the page handles so far. */
 const actions = {
   open: () => send({ type: "pick" }),
@@ -99,6 +106,9 @@ const actions = {
   select_column: () => grid.selectColumns(),
   select_all: () => grid.selectAll(),
   clear_selection: () => grid.collapse(),
+  zoom_in: () => zoom("in"),
+  zoom_out: () => zoom("out"),
+  zoom_reset: () => zoom("reset"),
   copy: copySelection,
   find: () => {
     if (grid.doc) {
@@ -233,7 +243,7 @@ window.csview = {
     strip.draw(list, active);
   },
   /**
-   * Show a tab: `{ id, file, view }`. A tab with a file has its description
+   * Show a tab: `{ id, file, view, zoom }`. A tab with a file has its description
    * follow; one without shows the start screen.
    */
   show(tab) {
@@ -245,6 +255,7 @@ window.csview = {
     findBar.hide();
     shown = tab.id;
     grid.reset(tab.id, tab.view);
+    grid.setZoom(tab.zoom);
     if (tab.file) {
       notice("");
     } else {
@@ -260,6 +271,12 @@ window.csview = {
       document.getElementById("find-button").disabled = false;
       sortBar.draw(tab, doc);
       findBar.update(tab, doc);
+    }
+  },
+  /** Tab `tab`'s grid is drawn at `percent` from now on. */
+  zoom(tab, percent) {
+    if (tab === shown) {
+      grid.setZoom(percent);
     }
   },
   /** The count and the sum of the selection (presentation/view.rs). */
@@ -357,8 +374,9 @@ window.csview = {
   },
 };
 
-for (const button of document.querySelectorAll(".status-button")) {
-  button.addEventListener("click", () => actions.file_options());
+// The delimiter and the encoding open the file's options (FR-13, FR-14).
+for (const id of ["status-delimiter", "status-encoding"]) {
+  document.getElementById(id).addEventListener("click", () => actions.file_options());
 }
 
 translate();

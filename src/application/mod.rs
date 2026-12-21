@@ -18,3 +18,4 @@ pub mod settings;
 pub mod sorting;
 pub mod state;
 pub mod tabs;
+pub mod zoom;

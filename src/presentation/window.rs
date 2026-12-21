@@ -40,6 +40,7 @@ use crate::application::recent;
 use crate::application::settings::{Language, Settings, Theme};
 use crate::application::state::{Geometry, State};
 use crate::application::tabs::{Closed, Opening, Scope, Tabs};
+use crate::application::zoom::ZoomChange;
 use crate::domain::columns::column_titles;
 use crate::domain::detect::Overrides;
 use crate::domain::find::{Place, Step};
@@ -234,6 +235,7 @@ impl App {
                 files,
             } => self.change_settings(language, theme, files),
             Message::Reopen { tab, options } => self.reopen(tab, options),
+            Message::Zoom { tab, change } => self.zoom(tab, change),
             Message::Filter { tab, filters } => self.filter(tab, filters),
             Message::SetType {
                 tab,
@@ -490,7 +492,28 @@ impl App {
         let options = chosen.or(self.command_line).or(self.settings.files);
         let document = Document::open(Arc::new(file), &options.overrides())
             .map_err(|OpenError::Binary| self.strings.fill("status.binary", &[("file", &name)]))?;
-        Ok(Sheet::new(path, document, chosen))
+        let mut sheet = Sheet::new(path, document, chosen);
+        sheet.zoom = recent::zoom(&self.state.load().recent, sheet.path());
+        Ok(sheet)
+    }
+
+    /// Draws tab `tab`'s grid larger, smaller or at 100%, and remembers that
+    /// with its file (FR-57).
+    fn zoom(&mut self, tab: u64, change: ZoomChange) {
+        let active = self.tabs.active_mut();
+        if active.id() != tab {
+            return;
+        }
+        let Some(sheet) = &mut active.content else {
+            return;
+        };
+        sheet.zoom = sheet.zoom.changed(change);
+        let zoom = sheet.zoom;
+        let path = sheet.path().to_owned();
+        let mut state = self.state.load();
+        state.recent = recent::zoomed(&state.recent, &path, zoom);
+        self.state.save(&state).ok();
+        self.script(&format!("window.csview.zoom({tab}, {})", zoom.percent()));
     }
 
     /// Puts `path` first in the recent files. A failure to write it only
@@ -579,8 +602,10 @@ impl App {
         let tab = self.tabs.active();
         let id = tab.id();
         let shown = match &tab.content {
-            Some(sheet) => json!({ "id": id, "file": true, "view": sheet.view }),
-            None => json!({ "id": id, "file": false, "view": null }),
+            Some(sheet) => json!({
+                "id": id, "file": true, "view": sheet.view, "zoom": sheet.zoom.percent(),
+            }),
+            None => json!({ "id": id, "file": false, "view": null, "zoom": 100 }),
         };
         self.script(&format!("window.csview.show({shown})"));
         if let Some(sheet) = &mut self.tabs.active_mut().content {
