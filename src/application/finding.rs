@@ -102,27 +102,29 @@ fn find(bytes: &[u8], dialect: Dialect, shown: &Shown, finder: &Finder, shared: 
     let mut hits = Hits::default();
     let mut found = Hits::default();
     let mut position = 0;
-    shared.scan.run(bytes, dialect, |step| match step {
-        Step::Record(row, reader) => {
-            let overlay = &shown.overlay;
-            if overlay.passes(shown.matcher.as_ref(), row, reader) {
-                let cells = finder.columns(overlay.fields(row, reader)).len();
-                if shown.order.is_some() {
-                    found.push(row, cells);
-                } else {
-                    hits.push(position, cells);
+    shared
+        .scan
+        .run(bytes, dialect, shown.overlay.layout(), |step| match step {
+            Step::Record(row, reader) => {
+                let overlay = &shown.overlay;
+                if overlay.passes(shown.matcher.as_ref(), row, reader) {
+                    let cells = finder.columns(overlay.fields(row, reader)).len();
+                    if shown.order.is_some() {
+                        found.push(row.position, cells);
+                    } else {
+                        hits.push(position, cells);
+                    }
+                    position += 1;
                 }
-                position += 1;
             }
-        }
-        Step::Batch { finished: true } => {
-            if let Some(order) = &shown.order {
-                hits = in_order(order, &found);
+            Step::Batch { finished: true } => {
+                if let Some(order) = &shown.order {
+                    hits = in_order(order, &found);
+                }
+                shared.hits.set(std::mem::take(&mut hits)).ok();
             }
-            shared.hits.set(std::mem::take(&mut hits)).ok();
-        }
-        Step::Batch { finished: false } => {}
-    });
+            Step::Batch { finished: false } => {}
+        });
 }
 
 /// The rows of `found`, by number in the file, put in `order`.

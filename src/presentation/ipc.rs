@@ -130,6 +130,71 @@ pub enum Message {
         /// The cells.
         range: RangeRequest,
     },
+    /// Copy the cells `range` selects in tab `tab` as TSV, then clear them
+    /// (FR-44).
+    Cut {
+        /// The tab's id.
+        tab: u64,
+        /// The cells.
+        range: RangeRequest,
+    },
+    /// Paste `text`, or what the clipboard holds without it, into `range`
+    /// in tab `tab` (FR-44). Characters the file's encoding cannot hold
+    /// are dealt with as `unheld` says, once the user chose.
+    Paste {
+        /// The tab's id.
+        tab: u64,
+        /// Where: from its first cell, or the whole of it for one value or
+        /// a block that repeats.
+        range: RangeRequest,
+        /// The text, once read from the clipboard.
+        #[serde(default)]
+        text: Option<String>,
+        /// What to do with characters the encoding cannot hold.
+        #[serde(default)]
+        unheld: Option<Unheld>,
+    },
+    /// Add as many empty rows as `range` selects in tab `tab`, above it or
+    /// `below` it (FR-36).
+    InsertRows {
+        /// The tab's id.
+        tab: u64,
+        /// The rows selected.
+        range: RangeRequest,
+        /// Whether below the last row selected, rather than above the
+        /// first.
+        #[serde(default)]
+        below: bool,
+    },
+    /// Delete the rows `range` selects in tab `tab` (FR-36).
+    DeleteRows {
+        /// The tab's id.
+        tab: u64,
+        /// The rows selected.
+        range: RangeRequest,
+    },
+    /// Add a copy of the rows `range` selects in tab `tab` below them
+    /// (FR-36).
+    DuplicateRows {
+        /// The tab's id.
+        tab: u64,
+        /// The rows selected.
+        range: RangeRequest,
+    },
+    /// Rename the title of `column` in tab `tab` to `text` (FR-35).
+    /// Characters the file's encoding cannot hold are dealt with as
+    /// `unheld` says, once the user chose.
+    Rename {
+        /// The tab's id.
+        tab: u64,
+        /// The column.
+        column: usize,
+        /// The new title.
+        text: String,
+        /// What to do with characters the encoding cannot hold.
+        #[serde(default)]
+        unheld: Option<Unheld>,
+    },
     /// Stop the copy going on in tab `tab`.
     CancelCopy {
         /// The tab's id.
@@ -506,6 +571,76 @@ mod tests {
                 Some(Message::CloseAnswer { choice })
             );
         }
+    }
+
+    #[test]
+    fn decodes_changes_to_rows_and_titles() {
+        let range = RangeRequest {
+            first_row: 2,
+            last_row: Some(4),
+            first_column: 0,
+            last_column: 1,
+        };
+        let json = r#""range":{"firstRow":2,"lastRow":4,"firstColumn":0,"lastColumn":1}"#;
+        assert_eq!(
+            decode(&format!(
+                r#"{{"type":"insert-rows","tab":1,{json},"below":true}}"#
+            )),
+            Some(Message::InsertRows {
+                tab: 1,
+                range,
+                below: true
+            })
+        );
+        assert_eq!(
+            decode(&format!(r#"{{"type":"insert-rows","tab":1,{json}}}"#)),
+            Some(Message::InsertRows {
+                tab: 1,
+                range,
+                below: false
+            })
+        );
+        assert_eq!(
+            decode(&format!(r#"{{"type":"delete-rows","tab":1,{json}}}"#)),
+            Some(Message::DeleteRows { tab: 1, range })
+        );
+        assert_eq!(
+            decode(&format!(r#"{{"type":"duplicate-rows","tab":1,{json}}}"#)),
+            Some(Message::DuplicateRows { tab: 1, range })
+        );
+        assert_eq!(
+            decode(&format!(r#"{{"type":"cut","tab":1,{json}}}"#)),
+            Some(Message::Cut { tab: 1, range })
+        );
+        assert_eq!(
+            decode(&format!(r#"{{"type":"paste","tab":1,{json}}}"#)),
+            Some(Message::Paste {
+                tab: 1,
+                range,
+                text: None,
+                unheld: None
+            })
+        );
+        assert_eq!(
+            decode(&format!(
+                r#"{{"type":"paste","tab":1,{json},"text":"a\tb","unheld":"keep"}}"#
+            )),
+            Some(Message::Paste {
+                tab: 1,
+                range,
+                text: Some("a\tb".to_owned()),
+                unheld: Some(Unheld::Keep)
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"rename","tab":1,"column":2,"text":"name"}"#),
+            Some(Message::Rename {
+                tab: 1,
+                column: 2,
+                text: "name".to_owned(),
+                unheld: None
+            })
+        );
     }
 
     #[test]

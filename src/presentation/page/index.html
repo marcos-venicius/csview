@@ -30,6 +30,8 @@
       <button type="button" role="menuitem" value="all" data-i18n="tabs.menu.all"></button>
     </div>
 
+    <div id="cell-menu" role="menu" hidden></div>
+
     <div id="toolbar" role="toolbar" data-i18n-label="toolbar.label">
       <button class="icon" type="button" data-action="open">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -227,6 +229,7 @@
         <!-- biome-ignore lint/a11y/useHeadingContent: dom/columnmenu.js fills it with the column's title -->
         <h2 id="menu-title"></h2>
         <div class="menu-sort">
+          <button id="menu-rename" class="menu-item" type="button" data-i18n="menu.rename"></button>
           <button id="sort-ascending" class="menu-item" type="button" value="ascending"></button>
           <button id="sort-descending" class="menu-item" type="button" value="descending"></button>
           <button id="sort-remove" class="link" type="button" data-i18n="sort.remove"></button>

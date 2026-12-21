@@ -1,7 +1,7 @@
 //! Cells copied as TSV (FR-44), which Google Sheets and `LibreOffice` paste
 //! as cells: a tab between cells and a line break between rows. A cell that
 //! holds a tab, a line break or a quote is put in quotes, its quotes doubled,
-//! as both of them do when they copy.
+//! as both of them do when they copy. Text pasted is read back the same way.
 
 /// Rows of cells written as TSV.
 #[derive(Debug, Default)]
@@ -59,6 +59,58 @@ fn push_cell(text: &mut String, cell: &str) {
     text.push('"');
 }
 
+/// The rows of cells in `text`, TSV as csview and spreadsheets copy it: a
+/// cell in quotes may hold tabs, line breaks and doubled quotes. A line
+/// break at the end ends the last row, and adds none. Empty text holds no
+/// rows.
+#[must_use]
+pub fn parse(text: &str) -> Vec<Vec<String>> {
+    let text = text
+        .strip_suffix('\n')
+        .map_or(text, |text| text.strip_suffix('\r').unwrap_or(text));
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![Vec::new()];
+    let mut cell = String::new();
+    let mut starting = true;
+    let mut chars = text.chars().peekable();
+    while let Some(character) = chars.next() {
+        match character {
+            '"' if starting => {
+                while let Some(quoted) = chars.next() {
+                    if quoted != '"' {
+                        cell.push(quoted);
+                    } else if chars.next_if_eq(&'"').is_some() {
+                        cell.push('"');
+                    } else {
+                        break;
+                    }
+                }
+                starting = false;
+            }
+            '\t' | '\n' => {
+                if let Some(row) = rows.last_mut() {
+                    row.push(std::mem::take(&mut cell));
+                }
+                if character == '\n' {
+                    rows.push(Vec::new());
+                }
+                starting = true;
+            }
+            '\r' if chars.peek() == Some(&'\n') => {}
+            other => {
+                cell.push(other);
+                starting = false;
+            }
+        }
+    }
+    if let Some(row) = rows.last_mut() {
+        row.push(cell);
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +142,47 @@ mod tests {
         assert_eq!(tsv(&[&["cr\r"]]), "\"cr\r\"");
         assert_eq!(tsv(&[&["say \"hi\""]]), "\"say \"\"hi\"\"\"");
         assert_eq!(tsv(&[&["São, SP"]]), "São, SP");
+    }
+
+    fn parsed(text: &str) -> Vec<Vec<&str>> {
+        // Leaked for the test's comparisons only.
+        parse(text)
+            .into_iter()
+            .map(|row| row.into_iter().map(|cell| &*cell.leak()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn pasted_text_is_read_back_as_cells() {
+        assert_eq!(parsed(""), Vec::<Vec<&str>>::new());
+        assert_eq!(parsed("a"), [["a"]]);
+        assert_eq!(parsed("a\tb\nc\td\n"), [["a", "b"], ["c", "d"]]);
+        assert_eq!(parsed("a\r\nb\r\n"), [["a"], ["b"]]);
+        assert_eq!(parsed("a\t\n\tb"), [vec!["a", ""], vec!["", "b"]]);
+        assert_eq!(parsed("\n"), Vec::<Vec<&str>>::new());
+        assert_eq!(parsed("\n\n"), [[""], [""]]);
+    }
+
+    #[test]
+    fn quoted_cells_hold_tabs_breaks_and_quotes() {
+        assert_eq!(parsed("\"a\tb\"\tc"), [["a\tb", "c"]]);
+        assert_eq!(
+            parsed("\"two\nlines\"\n\"say \"\"hi\"\"\""),
+            [["two\nlines"], ["say \"hi\""]]
+        );
+        assert_eq!(
+            parsed("x\"y\""),
+            [["x\"y\""]],
+            "quotes inside a cell are kept"
+        );
+        assert_eq!(parsed("\"open"), [["open"]]);
+        assert_eq!(parsed("\"a\"b"), [["ab"]]);
+        assert_eq!(parsed("a\rb"), [["a\rb"]]);
+    }
+
+    #[test]
+    fn what_is_copied_is_pasted_back() {
+        let rows: &[&[&str]] = &[&["a\tb", "\"q\""], &["line\nbreak", ""]];
+        assert_eq!(parsed(&tsv(rows)), rows);
     }
 }

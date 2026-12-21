@@ -2,6 +2,8 @@
 //! rows: a filter that keeps nearly everything, or a block of the file,
 //! takes a few runs instead of one number per row.
 
+use super::layout::Moved;
+
 /// Consecutive rows, and how many rows the runs before it hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Run {
@@ -79,6 +81,37 @@ impl RowSet {
         }
         runs
     }
+
+    /// The rows as `moved` leaves them: the rows deleted left out, the rows
+    /// added put in, and the others moved as the rows before them came or
+    /// went.
+    #[must_use]
+    pub fn moved(&self, moved: &Moved) -> Self {
+        let gone = moved.gone();
+        let mut added: Vec<usize> = if moved.added {
+            moved.positions().collect()
+        } else {
+            Vec::new()
+        };
+        added.sort_unstable();
+        let mut added = added.into_iter().peekable();
+        let mut rows = Self::new();
+        for run in &self.runs {
+            for row in run.start..run.start + run.len {
+                let Some(row) = moved.shift(&gone, row) else {
+                    continue;
+                };
+                while let Some(new) = added.next_if(|&new| new < row) {
+                    rows.push(new);
+                }
+                rows.push(row);
+            }
+        }
+        for new in added {
+            rows.push(new);
+        }
+        rows
+    }
 }
 
 #[cfg(test)]
@@ -134,6 +167,40 @@ mod tests {
         assert_eq!(rows.count(), 0);
         assert_eq!(rows.runs(0, 10), []);
         assert_eq!(set(&[0]).runs(0, 1), [(0, 1)]);
+    }
+
+    fn rows(set: &RowSet) -> Vec<usize> {
+        set.runs(0, set.count())
+            .into_iter()
+            .flat_map(|(start, len)| start..start + len)
+            .collect()
+    }
+
+    #[test]
+    fn rows_added_and_deleted() {
+        let shown = set(&[1, 2, 5, 8]);
+        let added = Moved {
+            added: true,
+            index: 2,
+            runs: std::iter::once(3..5).collect(),
+        };
+        let after = shown.moved(&added);
+        assert_eq!(rows(&after), [1, 2, 3, 4, 7, 10]);
+        assert_eq!(rows(&after.moved(&added.back())), [1, 2, 5, 8]);
+        let deleted = Moved {
+            added: false,
+            index: 1,
+            runs: vec![2..3, 5..6],
+        };
+        let after = shown.moved(&deleted);
+        assert_eq!(rows(&after), [1, 6]);
+        assert_eq!(rows(&after.moved(&deleted.back())), [1, 2, 5, 8]);
+        let last = Moved {
+            added: true,
+            index: 4,
+            runs: std::iter::once(9..10).collect(),
+        };
+        assert_eq!(rows(&shown.moved(&last)), [1, 2, 5, 8, 9]);
     }
 
     #[test]

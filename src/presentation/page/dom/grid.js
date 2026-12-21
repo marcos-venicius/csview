@@ -162,8 +162,11 @@ export class Grid {
 
   /** The file's description changed (presentation/view.rs). */
   setDocument(doc) {
-    // Another filter: other rows, from the top.
-    if (this.generation !== null && doc.generation !== this.generation) {
+    // Another filter: other rows, from the top. Rows added or deleted
+    // number them again too, with the edit that did it: the view and the
+    // selection stay where they are, as rows are read again below.
+    const edited = this.editRevision !== null && doc.edits.revision !== this.editRevision;
+    if (this.generation !== null && doc.generation !== this.generation && !edited) {
       this.cache = new RowCache();
       this.stale = null;
       this.top = 0;
@@ -176,13 +179,19 @@ export class Grid {
     this.generation = doc.generation;
     // The cells changed: they are read again, and shown as they were until
     // they come.
-    if (this.editRevision !== null && doc.edits.revision !== this.editRevision) {
+    if (edited) {
       this.stale = this.cache;
       this.cache = new RowCache();
     }
     this.editRevision = doc.edits.revision;
     this.doc = doc;
     this.total = shownRows(doc);
+    // Rows deleted under the selection: it moves up to the last row left.
+    const last = Math.max(this.total - 1, 0);
+    if (this.active.row > last || this.selection.end.row > last) {
+      this.active = { row: Math.min(this.active.row, last), column: this.active.column };
+      this.selection = single(this.active);
+    }
     for (const column of doc.columns.slice(this.widths.length)) {
       this.widths.push(columnWidth(column.title, []));
     }
@@ -700,7 +709,45 @@ export class Grid {
         };
         this.press("columns", at, event.shiftKey);
         body.focus();
+        // A double click renames the title (FR-35), its second press
+        // caught as the cells' is.
+        if (event.detail === 2 && !event.shiftKey) {
+          this.release();
+          this.renameTitle?.(at.column);
+        }
       }
+    });
+    // A right click opens the menu of the cells (FR-36, FR-44), on what is
+    // selected, or on the cell or row clicked when it is not.
+    $("grid").addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      const cell = event.target.closest(".cell");
+      const number = event.target.closest(".number");
+      if (!this.doc) {
+        return;
+      }
+      // With no row shown, the menu adds the first one.
+      if (this.total === 0 && event.target.closest("#body, #numbers")) {
+        body.focus();
+        this.contextMenu?.(event.clientX, event.clientY);
+        return;
+      }
+      if (!(cell || number)) {
+        return;
+      }
+      const at = cell
+        ? { row: Number(cell.dataset.row), column: Number(cell.dataset.column) }
+        : { row: Number(number.dataset.row), column: this.active.column };
+      const selected = this.selected();
+      const inside = cell
+        ? holds(selected, at.row, at.column)
+        : at.row >= selected.top && at.row <= selected.bottom;
+      if (!inside) {
+        this.active = at;
+        this.select({ end: at, whole: cell ? null : "rows" });
+      }
+      body.focus();
+      this.contextMenu?.(event.clientX, event.clientY);
     });
     $("corner").addEventListener("mousedown", (event) => {
       if (event.button === 0 && this.doc) {

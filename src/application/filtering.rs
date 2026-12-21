@@ -9,6 +9,7 @@ use super::ports::ByteSource;
 use super::scan::{Overlay, Scan, Step};
 use crate::domain::dialect::Dialect;
 use crate::domain::filter::Matcher;
+use crate::domain::layout::Moved;
 use crate::domain::rows::RowSet;
 
 /// How far a filter run has got.
@@ -66,6 +67,23 @@ impl Filtering {
         }
     }
 
+    /// The rows this run found, once complete, as `moved` leaves them (FR-37):
+    /// a run that needs no scan. `None` while the run goes on.
+    #[must_use]
+    pub fn moved(&self, moved: &Moved) -> Option<Self> {
+        if !self.shared.scan.is_complete() {
+            return None;
+        }
+        let rows = self.rows().moved(moved);
+        Some(Self {
+            shared: Arc::new(Shared {
+                rows: RwLock::new(rows),
+                scan: Scan::done(),
+            }),
+            worker: None,
+        })
+    }
+
     /// How far the run has got.
     #[must_use]
     pub fn progress(&self) -> FilterProgress {
@@ -117,24 +135,28 @@ impl Drop for Filtering {
 /// Keeps the rows of `bytes` that pass `matcher`, a batch at a time.
 fn scan(bytes: &[u8], dialect: Dialect, matcher: &Matcher, overlay: &Overlay, shared: &Shared) {
     let mut found = Vec::new();
-    shared.scan.run(bytes, dialect, |step| match step {
-        Step::Record(row, reader) => {
-            if overlay.passes(Some(matcher), row, reader) {
-                found.push(row);
+    shared
+        .scan
+        .run(bytes, dialect, overlay.layout(), |step| match step {
+            Step::Record(row, reader) => {
+                if overlay.passes(Some(matcher), row, reader) {
+                    found.push(row.position);
+                }
             }
-        }
-        Step::Batch { .. } => {
-            let mut rows = shared.rows.write().unwrap_or_else(PoisonError::into_inner);
-            for row in found.drain(..) {
-                rows.push(row);
+            Step::Batch { .. } => {
+                let mut rows = shared.rows.write().unwrap_or_else(PoisonError::into_inner);
+                for row in found.drain(..) {
+                    rows.push(row);
+                }
             }
-        }
-    });
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
+
+    use crate::domain::layout::Layout;
     use std::time::{Duration, Instant};
 
     use super::*;
@@ -370,7 +392,10 @@ mod tests {
         assert_eq!(filtering.runs(0, 1), Some(vec![(7, 1)]));
         assert_eq!(filtering.runs(0, 2), None);
         assert_eq!(filtering.runs(1, 1), None);
-        filtering.shared.scan.run(b"", dialect(false), |_| {});
+        filtering
+            .shared
+            .scan
+            .run(b"", dialect(false), &Layout::default(), |_| {});
         assert_eq!(filtering.runs(0, 2), Some(vec![(7, 1)]));
         assert_eq!(filtering.progress().found, 1);
     }

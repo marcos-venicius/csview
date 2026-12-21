@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use super::finding::Shown;
 use super::ports::ByteSource;
-use super::scan::{Job, Scan, Step};
+use super::scan::{Job, Row, Scan, Step};
 use crate::domain::dialect::Dialect;
 use crate::domain::records::RecordReader;
 use crate::domain::tally::Tally;
@@ -174,7 +174,7 @@ impl Copying {
 /// TSV, in the order shown.
 fn copy(bytes: &[u8], dialect: Dialect, shown: &Shown, range: &Range, scan: &Scan) -> Copied {
     let encoding = dialect.encoding;
-    let line = |row: usize, reader: &RecordReader<'_>, text: &mut String| {
+    let line = |row: Row, reader: &RecordReader<'_>, text: &mut String| {
         let cells = shown.overlay.decode(row, reader, encoding);
         tsv::push_row(text, cells_in(&cells, range));
     };
@@ -216,12 +216,12 @@ fn walk(
     shown: &Shown,
     range: &Range,
     scan: &Scan,
-    mut visit: impl FnMut(usize, usize, &RecordReader<'_>),
+    mut visit: impl FnMut(usize, Row, &RecordReader<'_>),
 ) {
     let Some(order) = &shown.order else {
         // The rows come in the order shown, which is the file's.
         let mut position = 0;
-        scan.run(bytes, dialect, |step| {
+        scan.run(bytes, dialect, shown.overlay.layout(), |step| {
             let Step::Record(row, reader) = step else {
                 return;
             };
@@ -249,9 +249,9 @@ fn walk(
         slots[row as usize] = slot;
     }
     let mut left = rows.len();
-    scan.run(bytes, dialect, |step| {
+    scan.run(bytes, dialect, shown.overlay.layout(), |step| {
         if let Step::Record(row, reader) = step
-            && let Some(&slot) = slots.get(row).filter(|&&slot| slot != u32::MAX)
+            && let Some(&slot) = slots.get(row.position).filter(|&&slot| slot != u32::MAX)
         {
             visit(slot as usize, row, reader);
             left -= 1;

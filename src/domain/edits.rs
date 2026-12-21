@@ -2,15 +2,26 @@
 //! which is never touched before saving. A cell is named by its row in the
 //! file and its column, both from 0.
 //!
-//! A cell written is kept on its own. A block cleared (`Delete`, FR-33) is
-//! kept whole, as the rows and the columns it covers, so that clearing a
+//! A cell written is kept on its own. A block cleared (`Delete`, FR-33), or
+//! filled with one value pasted over it (FR-44), is kept whole, as the rows
+//! and the columns it covers and what its cells hold, so that clearing a
 //! column of 20 million rows costs no more than its rows' numbers.
 //! Whichever came last wins: a cell written after a block was cleared over
 //! it shows what was written, and a block cleared over it empties it again.
+//!
+//! Rows added, deleted and duplicated (FR-36) change the [`Layout`]: a cell
+//! is named by its row's key, which never changes, not by its position. The
+//! titles of the header (FR-35) are the cells of the row [`HEADER`].
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
+
+use super::layout::{Layout, Moved};
+
+/// The key of the header's row, whose cells are the column titles: past
+/// every other row.
+pub const HEADER: usize = usize::MAX;
 
 /// A cell's content as written: the text shown, and its bytes in the file's
 /// encoding, which every scan reads.
@@ -42,6 +53,9 @@ pub enum RowMask {
         /// One bit per row.
         words: Arc<[u64]>,
     },
+    /// The rows of runs in order that neither overlap nor follow on, for rows
+    /// too far apart for bits.
+    Runs(Arc<[Range<usize>]>),
 }
 
 impl RowMask {
@@ -60,6 +74,10 @@ impl RowMask {
         if count == last - first + 1 {
             return Self::Span(first..last + 1);
         }
+        if (last - first) / 64 > count {
+            // Bits would mostly be empty words.
+            return Self::runs(rows.map(|row| row..row + 1).collect());
+        }
         let mut words = vec![0_u64; (last - first) / 64 + 1];
         for row in rows {
             let bit = row - first;
@@ -71,11 +89,34 @@ impl RowMask {
         }
     }
 
+    /// The rows of `runs`, in any order: a span when they make one.
+    #[must_use]
+    pub fn runs(mut runs: Vec<Range<usize>>) -> Self {
+        runs.retain(|run| !run.is_empty());
+        runs.sort_unstable_by_key(|run| run.start);
+        let mut joined: Vec<Range<usize>> = Vec::with_capacity(runs.len());
+        for run in runs {
+            match joined.last_mut() {
+                Some(last) if last.end >= run.start => last.end = last.end.max(run.end),
+                _ => joined.push(run),
+            }
+        }
+        match joined.as_slice() {
+            [] => Self::Span(0..0),
+            [one] => Self::Span(one.clone()),
+            _ => Self::Runs(joined.into()),
+        }
+    }
+
     /// Whether `row` is one of them.
     #[must_use]
     pub fn contains(&self, row: usize) -> bool {
         match self {
             Self::Span(span) => span.contains(&row),
+            Self::Runs(runs) => {
+                let index = runs.partition_point(|run| run.end <= row);
+                runs.get(index).is_some_and(|run| run.contains(&row))
+            }
             Self::Bits { first, words } => row.checked_sub(*first).is_some_and(|bit| {
                 words
                     .get(bit / 64)
@@ -89,6 +130,7 @@ impl RowMask {
     pub fn first(&self) -> Option<usize> {
         match self {
             Self::Span(span) => (!span.is_empty()).then_some(span.start),
+            Self::Runs(runs) => runs.first().map(|run| run.start),
             Self::Bits { first, words } => words
                 .iter()
                 .position(|&word| word != 0)
@@ -97,12 +139,14 @@ impl RowMask {
     }
 }
 
-/// A block of cells cleared at once.
+/// A block of cells cleared, or filled, at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     seq: u64,
     rows: RowMask,
     columns: Range<usize>,
+    /// What each of its cells holds: nothing, for a block cleared.
+    holds: Arc<Written>,
 }
 
 impl Block {
@@ -139,8 +183,22 @@ pub enum Change {
         /// What it holds now.
         after: Entry,
     },
-    /// A block cleared.
-    Clear(Block),
+    /// A block cleared or filled.
+    Fill(Block),
+    /// Rows added or deleted: the layout before and after, and the cells of
+    /// the rows added, when they were copied from others.
+    Rows {
+        /// The rows added or deleted, and where they are shown.
+        moved: Moved,
+        /// The layout before.
+        before: Layout,
+        /// The layout after.
+        after: Layout,
+        /// The cells written in the rows added: (key, column, cell).
+        cells: Vec<(usize, usize, Entry)>,
+    },
+    /// Changes made at once, which are taken back at once: the first first.
+    Many(Vec<Change>),
 }
 
 /// The cells the user changed.
@@ -148,24 +206,101 @@ pub enum Change {
 pub struct Edits {
     /// Cells written, by row, then by column.
     cells: BTreeMap<usize, BTreeMap<usize, Entry>>,
-    /// Blocks cleared, oldest first.
+    /// Blocks cleared or filled, oldest first.
     blocks: Vec<Block>,
     /// The count of blocks cleared so far: each one is numbered with the
     /// next, and a cell written takes the count as it stands.
     count: u64,
+    /// The rows, as arranged.
+    layout: Layout,
 }
-
-/// What a cleared cell holds.
-const CLEARED: &Written = &Written {
-    text: String::new(),
-    bytes: Vec::new(),
-};
 
 impl Edits {
     /// Whether nothing was changed.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.cells.is_empty() && self.blocks.is_empty()
+        self.cells.is_empty() && self.blocks.is_empty() && self.layout.is_plain()
+    }
+
+    /// The rows, as arranged.
+    #[must_use]
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// Adds `count` empty rows at `position`, before the row there, shown
+    /// at `index` among the rows shown.
+    pub fn insert(&mut self, position: usize, count: usize, index: usize) -> Change {
+        self.copy_in(position, index, vec![Vec::new(); count])
+    }
+
+    /// Adds rows at `position`, before the row there, shown at `index`
+    /// among the rows shown, holding `rows`: the cells of each, from the
+    /// first column. Empty cells are not kept.
+    pub fn insert_rows(
+        &mut self,
+        position: usize,
+        rows: Vec<Vec<Written>>,
+        index: usize,
+    ) -> Change {
+        self.copy_in(position, index, rows)
+    }
+
+    fn copy_in(&mut self, position: usize, index: usize, rows: Vec<Vec<Written>>) -> Change {
+        let before = self.layout.clone();
+        let mut after = before.clone();
+        let count = rows.len();
+        let keys = after.insert(position, count);
+        let seq = self.count;
+        let cells = keys
+            .zip(rows)
+            .flat_map(|(key, row)| {
+                row.into_iter()
+                    .enumerate()
+                    // An empty cell is no change: text in any encoding has bytes.
+                    .filter(|(_, written)| !written.text.is_empty())
+                    .map(move |(column, written)| {
+                        let entry = Entry {
+                            seq,
+                            written: Arc::new(written),
+                        };
+                        (key, column, entry)
+                    })
+            })
+            .collect();
+        let change = Change::Rows {
+            moved: Moved {
+                added: true,
+                index,
+                runs: std::iter::once(position..position + count).collect(),
+            },
+            before,
+            after,
+            cells,
+        };
+        self.apply(&change);
+        change
+    }
+
+    /// Deletes the rows at the positions of `runs`, which are shown from
+    /// `index` on in the order of the runs.
+    pub fn delete(&mut self, runs: Vec<Range<usize>>, index: usize) -> Change {
+        let moved = Moved {
+            added: false,
+            index,
+            runs,
+        };
+        let before = self.layout.clone();
+        let mut after = before.clone();
+        after.delete(moved.gone().runs());
+        let change = Change::Rows {
+            moved,
+            before,
+            after,
+            cells: Vec::new(),
+        };
+        self.apply(&change);
+        change
     }
 
     /// Writes `written` into the cell at `row` and `column`.
@@ -189,11 +324,24 @@ impl Edits {
 
     /// Clears the cells of `rows` in `columns`.
     pub fn clear(&mut self, rows: RowMask, columns: Range<usize>) -> Change {
+        self.fill(
+            rows,
+            columns,
+            Written {
+                text: String::new(),
+                bytes: Vec::new(),
+            },
+        )
+    }
+
+    /// Writes `written` into every cell of `rows` in `columns`.
+    pub fn fill(&mut self, rows: RowMask, columns: Range<usize>, written: Written) -> Change {
         self.count += 1;
-        let change = Change::Clear(Block {
+        let change = Change::Fill(Block {
             seq: self.count,
             rows,
             columns,
+            holds: Arc::new(written),
         });
         self.apply(&change);
         change
@@ -210,7 +358,21 @@ impl Edits {
                     .or_default()
                     .insert(*column, after.clone());
             }
-            Change::Clear(block) => self.blocks.push(block.clone()),
+            Change::Fill(block) => self.blocks.push(block.clone()),
+            Change::Rows { after, cells, .. } => {
+                self.layout.clone_from(after);
+                for (key, column, entry) in cells {
+                    self.cells
+                        .entry(*key)
+                        .or_default()
+                        .insert(*column, entry.clone());
+                }
+            }
+            Change::Many(changes) => {
+                for change in changes {
+                    self.apply(change);
+                }
+            }
         }
     }
 
@@ -233,8 +395,19 @@ impl Edits {
                     }
                 }
             }
-            Change::Clear(_) => {
+            Change::Fill(_) => {
                 self.blocks.pop();
+            }
+            Change::Rows { before, cells, .. } => {
+                self.layout.clone_from(before);
+                for (key, _, _) in cells {
+                    self.cells.remove(key);
+                }
+            }
+            Change::Many(changes) => {
+                for change in changes.iter().rev() {
+                    self.revert(change);
+                }
             }
         }
     }
@@ -249,19 +422,17 @@ impl Edits {
     #[must_use]
     pub fn cell(&self, row: usize, column: usize) -> Option<&Written> {
         let entry = self.cells.get(&row).and_then(|cells| cells.get(&column));
-        // Blocks cleared after the cell was written, newest first.
+        // Blocks cleared or filled after the cell was written, newest first.
         let since = entry.map_or(0, |entry| entry.seq);
-        let cleared = self
-            .blocks
+        self.blocks
             .iter()
             .rev()
             .take_while(|block| block.seq > since)
-            .any(|block| block.covers(row, column));
-        if cleared {
-            Some(CLEARED)
-        } else {
-            entry.map(|entry| &*entry.written)
-        }
+            .find(|block| block.covers(row, column))
+            .map_or_else(
+                || entry.map(|entry| &*entry.written),
+                |block| Some(&*block.holds),
+            )
     }
 
     /// The fields of `row`, read as `fields` from the file, with its changes:
@@ -439,10 +610,107 @@ mod tests {
     }
 
     #[test]
+    fn a_block_filled_holds_its_value() {
+        let mut edits = Edits::default();
+        edits.fill(RowMask::Span(0..3), 1..2, text("x"));
+        assert_eq!(shown(&edits, 2, 1), Some("x"));
+        assert_eq!(shown(&edits, 3, 1), None);
+        edits.clear(RowMask::Span(1..2), 0..2);
+        assert_eq!(shown(&edits, 1, 1), Some(""), "the newest block wins");
+        assert_eq!(shown(&edits, 0, 1), Some("x"));
+    }
+
+    #[test]
+    fn rows_far_apart_are_runs() {
+        let set = RowMask::of([2, 3, 5_000, crate::domain::layout::ADDED].into_iter());
+        assert!(matches!(set, RowMask::Runs(_)));
+        for row in [2, 3, 5_000, crate::domain::layout::ADDED] {
+            assert!(set.contains(row), "{row}");
+        }
+        for row in [0, 1, 4, 4_999, 5_001, crate::domain::layout::ADDED + 1] {
+            assert!(!set.contains(row), "{row}");
+        }
+        assert_eq!(set.first(), Some(2));
+        assert_eq!(
+            RowMask::runs(vec![4..6, 0..0, 1..2, 5..9]),
+            RowMask::Runs(vec![1..2, 4..9].into())
+        );
+        assert_eq!(RowMask::runs(vec![3..4, 4..6]), RowMask::Span(3..6));
+        assert_eq!(RowMask::runs(Vec::new()), RowMask::Span(0..0));
+    }
+
+    #[test]
+    fn rows_added_and_deleted_are_taken_back() {
+        let mut edits = Edits::default();
+        edits.write(1, 0, text("kept"));
+        let added = edits.insert_rows(1, vec![vec![text("a"), text("")], vec![]], 1);
+        assert_eq!(edits.layout().len(3), 5);
+        let key = edits.layout().key(1);
+        assert_eq!(shown(&edits, key, 0), Some("a"));
+        assert_eq!(shown(&edits, key, 1), None, "empty cells are not kept");
+        assert!(!edits.is_empty());
+        let deleted = edits.delete(vec![0..1, 3..4], 0);
+        assert_eq!(edits.layout().len(3), 3);
+        edits.revert(&deleted);
+        edits.revert(&added);
+        assert!(edits.layout().is_plain());
+        assert_eq!(shown(&edits, key, 0), None);
+        assert_eq!(shown(&edits, 1, 0), Some("kept"));
+        edits.apply(&added);
+        assert_eq!(shown(&edits, key, 0), Some("a"));
+        let Change::Rows { moved, .. } = edits.insert(0, 2, 7) else {
+            panic!("rows");
+        };
+        assert_eq!(
+            moved,
+            Moved {
+                added: true,
+                index: 7,
+                runs: std::iter::once(0..2).collect()
+            }
+        );
+    }
+
+    #[test]
+    fn many_changes_go_and_come_back_together() {
+        let mut edits = Edits::default();
+        let first = edits.write(0, 0, text("a"));
+        let second = edits.write(0, 0, text("b"));
+        let both = Change::Many(vec![first, second]);
+        edits.revert(&both);
+        assert_eq!(shown(&edits, 0, 0), None);
+        edits.apply(&both);
+        assert_eq!(shown(&edits, 0, 0), Some("b"));
+    }
+
+    #[test]
+    fn the_titles_are_the_header_s_cells() {
+        let mut edits = Edits::default();
+        edits.write(HEADER, 1, text("name"));
+        edits.clear(RowMask::Span(0..usize::MAX), 0..3);
+        assert_eq!(
+            shown(&edits, HEADER, 1),
+            Some("name"),
+            "no block reaches the header"
+        );
+    }
+
+    #[test]
     fn rows_that_follow_on_are_a_span() {
         assert_eq!(RowMask::of([4, 2, 3].into_iter()), RowMask::Span(2..5));
         assert_eq!(RowMask::of([7].into_iter()), RowMask::Span(7..8));
         assert_eq!(RowMask::of(std::iter::empty()), RowMask::Span(0..0));
+    }
+
+    #[test]
+    fn bits_pay_for_rows_close_enough() {
+        let bits = |rows: [usize; 2]| matches!(RowMask::of(rows.into_iter()), RowMask::Bits { .. });
+        // Two words of bits for two rows still pay; three do not.
+        assert!(bits([0, 128]));
+        assert!(bits([1_000, 1_128]), "counted from the first row");
+        assert!(!bits([1_000, 1_192]));
+        let runs = RowMask::of([1_000, 1_192].into_iter());
+        assert_eq!(runs, RowMask::runs(vec![1_000..1_001, 1_192..1_193]));
     }
 
     #[test]
@@ -478,7 +746,7 @@ mod tests {
     #[test]
     fn a_block_tells_what_it_covers() {
         let mut edits = Edits::default();
-        let Change::Clear(block) = edits.clear(RowMask::Span(1..3), 2..4) else {
+        let Change::Fill(block) = edits.clear(RowMask::Span(1..3), 2..4) else {
             panic!("a block");
         };
         assert_eq!(block.rows(), &RowMask::Span(1..3));

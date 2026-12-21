@@ -30,7 +30,7 @@ use super::i18n::{self, Strings};
 use super::ipc::{self, CloseChoice, Message, SaveEncoding, View};
 use super::protocol::{self, SCHEME};
 use super::selections::RangeRequest;
-use super::sheet::{self, Sheet, Waiting};
+use super::sheet::{self, Outcome, Sheet, Waiting};
 use super::sorts::SortRequest;
 use super::view::{self, Lock};
 use crate::application::document::{Document, OpenError};
@@ -297,6 +297,28 @@ impl App {
             Message::GoToRow { tab, row } => self.go_to_row(tab, row),
             Message::Select { tab, id, range } => self.select(tab, id, range),
             Message::Copy { tab, range } => self.copy(tab, range),
+            Message::Cut { tab, range } => self.cut(tab, range),
+            Message::Paste {
+                tab,
+                range,
+                text,
+                unheld,
+            } => self.paste(tab, range, text, unheld),
+            Message::InsertRows { tab, range, below } => {
+                self.change_rows(tab, |sheet| sheet.insert_rows(&range.into(), below));
+            }
+            Message::DeleteRows { tab, range } => {
+                self.change_rows(tab, |sheet| sheet.delete_rows(&range.into()));
+            }
+            Message::DuplicateRows { tab, range } => {
+                self.change_rows(tab, |sheet| sheet.duplicate_rows(&range.into()));
+            }
+            Message::Rename {
+                tab,
+                column,
+                text,
+                unheld,
+            } => self.rename(tab, column, &text, unheld),
             Message::CancelCopy { tab } => {
                 if let Some(sheet) = self.sheet(tab) {
                     sheet.cancel_copy();
@@ -1157,17 +1179,113 @@ impl App {
         match sheet.write(row, column, text, unheld) {
             Ok(_) => self.edited(),
             Err(missing) => {
-                let encoding = view::encoding_name(sheet.document.dialect().encoding);
-                let asked = json!({
-                    "row": row,
-                    "column": column,
-                    "text": text,
-                    "missing": missing.iter().collect::<String>(),
-                    "encoding": encoding,
+                let again = json!({
+                    "type": "edit", "tab": tab, "row": row, "column": column, "text": text,
                 });
-                self.script(&format!("window.csview.unheld({tab}, {asked})"));
+                self.ask_unheld(tab, &missing, &again);
             }
         }
+    }
+
+    /// Asks the page what to do with `missing`, characters the encoding of
+    /// tab `tab`'s file cannot hold; the answer sends `again` with it.
+    fn ask_unheld(&mut self, tab: u64, missing: &[char], again: &serde_json::Value) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        let asked = json!({
+            "again": again,
+            "missing": missing.iter().collect::<String>(),
+            "encoding": view::encoding_name(sheet.document.dialect().encoding),
+        });
+        self.script(&format!("window.csview.unheld({tab}, {asked})"));
+    }
+
+    /// Renames a column's title in tab `tab` (FR-35), or asks the page what
+    /// to do with characters the file's encoding cannot hold.
+    fn rename(&mut self, tab: u64, column: usize, text: &str, unheld: Option<Unheld>) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        match sheet.rename(column, text, unheld) {
+            Ok(_) => self.edited(),
+            Err(missing) => {
+                let again = json!({ "type": "rename", "tab": tab, "column": column, "text": text });
+                self.ask_unheld(tab, &missing, &again);
+            }
+        }
+    }
+
+    /// Changes whole rows of tab `tab` as `change` does (FR-36), and says
+    /// why not when it could not.
+    fn change_rows(&mut self, tab: u64, change: impl FnOnce(&mut Sheet) -> Outcome) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        let outcome = change(sheet);
+        self.outcome(outcome, "rows.too_many");
+    }
+
+    /// Tells the page what came of a change to rows or a paste: the cells
+    /// changed, or why not, `too_many` saying so when they were too many.
+    fn outcome(&mut self, outcome: Outcome, too_many: &str) {
+        let message = match outcome {
+            Outcome::Done => None,
+            Outcome::ColumnsLeftOut => Some("paste.columns_left_out"),
+            Outcome::NotNow => Some("rows.not_now"),
+            Outcome::TooMany => Some(too_many),
+        };
+        self.edited();
+        if let Some(key) = message {
+            let message = self.strings.text(key).to_owned();
+            self.call("failed", &message);
+        }
+    }
+
+    /// Pastes `text`, or what the clipboard holds without it, into `range`
+    /// in tab `tab` (FR-44), or asks the page what to do with characters
+    /// the file's encoding cannot hold.
+    fn paste(
+        &mut self,
+        tab: u64,
+        range: RangeRequest,
+        text: Option<String>,
+        unheld: Option<Unheld>,
+    ) {
+        let Some(text) = text else {
+            // The clipboard answers later; its text comes back as a paste.
+            use gtk::gdk;
+            let proxy = self.proxy.clone();
+            gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).request_text(move |_, text| {
+                if let Some(text) = text {
+                    let message = Message::Paste {
+                        tab,
+                        range,
+                        text: Some(text.to_owned()),
+                        unheld: None,
+                    };
+                    proxy.send_event(UserEvent::Page(message)).ok();
+                }
+            });
+            return;
+        };
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        match sheet.paste(&range.into(), &text, unheld) {
+            Ok(outcome) => self.outcome(outcome, "paste.too_many"),
+            Err(missing) => {
+                let again = json!({ "type": "paste", "tab": tab, "range": range, "text": text });
+                self.ask_unheld(tab, &missing, &again);
+            }
+        }
+    }
+
+    /// Copies the cells of `range` in tab `tab`, then clears them (FR-44).
+    fn cut(&mut self, tab: u64, range: RangeRequest) {
+        self.copy(tab, range);
+        // The copy reads the cells as they were when it started.
+        self.clear(tab, range);
     }
 
     /// Clears the cells of `range` in tab `tab` (FR-33), or says why not yet.

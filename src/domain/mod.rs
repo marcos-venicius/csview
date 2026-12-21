@@ -11,6 +11,7 @@ pub mod edits;
 pub mod filter;
 pub mod find;
 pub mod index;
+pub mod layout;
 pub mod options;
 pub mod records;
 pub mod rows;

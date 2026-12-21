@@ -106,27 +106,30 @@ impl Drop for Counting {
 /// are too many to list.
 fn count(bytes: &[u8], dialect: Dialect, request: &CountRequest, shared: &Shared) {
     let mut counter = Some(ValueCounter::new());
-    shared.scan.run(bytes, dialect, |step| {
-        let Some(counting) = &mut counter else {
-            return;
-        };
-        match step {
-            Step::Record(row, reader) => {
-                let overlay = &request.overlay;
-                if overlay.passes(request.matcher.as_ref(), row, reader) {
-                    counting.observe(overlay.cell(row, reader, request.column), dialect.encoding);
-                }
-            }
-            Step::Batch { finished } => {
-                if finished || counting.is_too_many() {
-                    if let Some(done) = counter.take() {
-                        shared.counts.set(done.finish(request.collation)).ok();
+    shared
+        .scan
+        .run(bytes, dialect, request.overlay.layout(), |step| {
+            let Some(counting) = &mut counter else {
+                return;
+            };
+            match step {
+                Step::Record(row, reader) => {
+                    let overlay = &request.overlay;
+                    if overlay.passes(request.matcher.as_ref(), row, reader) {
+                        counting
+                            .observe(overlay.cell(row, reader, request.column), dialect.encoding);
                     }
-                    shared.scan.cancel();
+                }
+                Step::Batch { finished } => {
+                    if finished || counting.is_too_many() {
+                        if let Some(done) = counter.take() {
+                            shared.counts.set(done.finish(request.collation)).ok();
+                        }
+                        shared.scan.cancel();
+                    }
                 }
             }
-        }
-    });
+        });
 }
 
 #[cfg(test)]

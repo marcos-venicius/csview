@@ -61,6 +61,7 @@ export class ColumnMenu extends Modal {
     this.counts = null;
     this.checks = null;
     $("menu-title").textContent = this.info.title;
+    $("menu-rename").hidden = !doc.header || doc.edits.lock !== "open";
     $("menu-clear").disabled = !this.rule;
     $("values-search").value = "";
     this.drawType();
@@ -302,6 +303,11 @@ export class ColumnMenu extends Modal {
   }
 
   listen() {
+    $("menu-rename").addEventListener("click", () => {
+      const column = this.column;
+      this.hide();
+      this.rename?.(column);
+    });
     for (const button of this.element.querySelectorAll(".segment")) {
       button.addEventListener("click", () => this.select(button.value));
     }

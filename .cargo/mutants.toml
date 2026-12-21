@@ -12,4 +12,22 @@ exclude_globs = ["examples/**", "src/main.rs", "src/presentation/window.rs"]
 # Equivalent mutant: number_key sets the sign bit of a value whose sign bit
 # is 0 (the negative values take the other branch), and setting a bit that
 # is 0 with | or with ^ gives the same 64 bits.
-exclude_re = ['replace \| with \^ in number_key']
+#
+# Equivalent mutant: Layout::insert puts rows added at a position where
+# one piece ends either at the end of that piece or at the start of the
+# next one, and both give the same rows in the same order (the part with
+# no rows is left out).
+#
+# Equivalent mutant: Layout::delete keeps a run that ends where a piece
+# ends for the next piece, where it starts at that piece's start and takes
+# none of it, instead of moving past it: the same rows are kept.
+#
+# Equivalent mutant: RowSet::moved puts a row added before the rows that
+# were there with `<` or `<=`, and the two never meet: a position is
+# either a row added or a row that was there.
+exclude_re = [
+  'replace \| with \^ in number_key',
+  'replace < with <= in Layout::insert',
+  'replace > with >= in Layout::delete',
+  'replace < with <= in RowSet::moved',
+]

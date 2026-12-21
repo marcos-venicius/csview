@@ -10,6 +10,7 @@ use super::ports::ByteSource;
 use super::scan::{Overlay, Scan, Step};
 use crate::domain::dialect::Dialect;
 use crate::domain::filter::Matcher;
+use crate::domain::layout::{Moved, reorder};
 use crate::domain::sort::{Criterion, Sorter};
 
 /// How far a sort has got.
@@ -81,7 +82,22 @@ impl Sorting {
         }
     }
 
-    /// The rows in order, by number in the file (from 0), once sorted.
+    /// The order of this sort, once done, as `moved` leaves it (FR-37): a
+    /// sort that needs no scan. `None` while it goes on.
+    #[must_use]
+    pub fn moved(&self, moved: &Moved) -> Option<Self> {
+        let order: Arc<[u32]> = reorder(self.order()?, moved).into();
+        Some(Self {
+            shared: Arc::new(Shared {
+                scan: Scan::done(),
+                cancel: AtomicBool::new(false),
+                order: OnceLock::from(order),
+            }),
+            worker: None,
+        })
+    }
+
+    /// The rows in order, by position (from 0), once sorted.
     #[must_use]
     pub fn order(&self) -> Option<&[u32]> {
         self.shared.order.get().map(|order| &**order)
@@ -117,14 +133,14 @@ fn sort(
     shared: &Shared,
 ) {
     let mut sorter = Some(Sorter::new(criteria));
-    shared.scan.run(bytes, dialect, |step| {
+    shared.scan.run(bytes, dialect, overlay.layout(), |step| {
         let Some(keys) = &mut sorter else {
             return;
         };
         match step {
             Step::Record(row, reader) => {
                 if overlay.passes(matcher, row, reader) {
-                    keys.observe(row, |column| overlay.cell(row, reader, column));
+                    keys.observe(row.position, |column| overlay.cell(row, reader, column));
                 }
             }
             Step::Batch { finished: true } => {

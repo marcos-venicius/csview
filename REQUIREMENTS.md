@@ -181,13 +181,33 @@ permission (FR-47).
 - **FR-34** The **edit bar** at the top shows the full content of the active cell
   (including line breaks) and also allows editing.
 - **FR-35** To edit a title, double-click the header or use "Rename" in the column menu.
+  `Enter` or leaving the field confirms, `Esc` cancels. Only a file read with a header has
+  titles to rename. A rename is undone and redone like any edit.
 
 **Rows**
 
 - **FR-36** Insert a row above or below, delete the selected rows and duplicate a row:
   from the context menu and through shortcuts.
+  - A right click on a cell or a row number opens a menu with cut, copy, paste, insert
+    above, insert below, duplicate and delete, acting on the selection, or on the cell or
+    row clicked when it is outside the selection. Each item shows its shortcut.
+  - Shortcuts: `Ctrl+Alt+=` inserts above, `Ctrl+Alt+-` deletes the selected rows, `Ctrl+D`
+    duplicates them. Insert below is only in the menu.
+  - Insert adds as many empty rows as are selected. Duplicate adds a copy of each selected
+    row, with its edits, right below the last one, at most 10,000 rows at once (more is
+    refused with a notice). Delete asks no confirmation; undo brings the rows back.
+  - With no row shown (a file of a header alone, or a filter that hides every row),
+    inserting adds one row at the end of the file, and a right click on the empty grid
+    opens the menu with only insert and paste on.
+  - Row numbers and Go to row (FR-32) count the rows as they are now, renumbered after
+    every insert and delete.
+  - A row added has as many fields as the file has columns, and ends with the line break
+    of the file's first line.
+  - In a read-only file (FR-47) only copy is on.
 - **FR-37** With a filter active, the new row goes right below the selected row and stays
-  visible.
+  visible until the filter runs again. With a sort active, it stays where it was put until
+  the sort runs again. A filter or sort still running when rows are added or deleted
+  starts again.
 
 **Columns**
 
@@ -210,6 +230,20 @@ permission (FR-47).
   LibreOffice. Cut (`Ctrl+X`) copies and clears. Paste (`Ctrl+V`) pastes a block of cells
   starting at the active cell. Copying the whole selection of a huge file asks for
   confirmation above a limit (for example, 1 million cells).
+  - Copy and paste work on the selected cells without opening the editor, for one cell or
+    a range; paste reads the system clipboard, so text copied in another program pastes
+    too.
+  - Paste fills the rows shown, in the order shown, skipping the rows a filter hides.
+  - One value pasted over a selection fills every selected cell, however many. A block
+    pasted over a larger selection that holds it a whole number of times, in rows and in
+    columns, is repeated to fill it; otherwise the block is pasted once.
+  - A block that runs past the last row adds rows at the end. Columns past the last one
+    are left out, and the status bar says so.
+  - At most 1,000,000 cells are pasted at once (more is refused with a notice); filling
+    one value has no limit.
+  - Characters the file's encoding cannot hold are handled as for any edit (FR-33):
+    the user chooses to write them as "?", save in UTF-8, or cancel.
+  - A paste is a single step for undo.
 
 **Behavior**
 
@@ -277,6 +311,7 @@ permission (FR-47).
 | `Shift+Space` / `Ctrl+Space` / `Ctrl+A` | Select row / column / all                       |
 | `Ctrl+Alt+=`                            | Insert row (or column, if a column is selected) |
 | `Ctrl+Alt+-`                            | Delete selected rows (or columns)               |
+| `Ctrl+D`                                | Duplicate selected rows                         |
 | `Alt+↓`                                 | Open the column menu (filter and sort)          |
 | `Ctrl+F`                                | Find                                            |
 | `Ctrl+G`                                | Go to row                                       |

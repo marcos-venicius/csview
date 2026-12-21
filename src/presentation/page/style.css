@@ -335,8 +335,9 @@ button {
   border-radius: 50%;
 }
 
-/* What a right click on a tab opens, under the pointer. */
-#tab-menu {
+/* What a right click on a tab, or on the grid, opens, under the pointer. */
+#tab-menu,
+#cell-menu {
   position: fixed;
   z-index: 10;
   min-width: 200px;
@@ -347,11 +348,13 @@ button {
   box-shadow: var(--shadow);
 }
 
-#tab-menu[hidden] {
+#tab-menu[hidden],
+#cell-menu[hidden] {
   display: none;
 }
 
-#tab-menu button {
+#tab-menu button,
+#cell-menu button {
   display: block;
   width: 100%;
   padding: 6px 10px;
@@ -363,14 +366,51 @@ button {
   cursor: pointer;
 }
 
-#tab-menu button:disabled {
+#cell-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+#tab-menu button:disabled,
+#cell-menu button:disabled {
   opacity: 0.4;
   cursor: default;
 }
 
 #tab-menu button:enabled:hover,
-#tab-menu button:enabled:focus-visible {
+#tab-menu button:enabled:focus-visible,
+#cell-menu button:enabled:hover,
+#cell-menu button:enabled:focus-visible {
   background: var(--strong);
+}
+
+#cell-menu {
+  min-width: 260px;
+}
+
+#cell-menu .menu-keys {
+  color: var(--dim);
+}
+
+#cell-menu .menu-line {
+  margin: 4px 6px;
+  border: 0;
+  border-top: 1px solid var(--edge);
+}
+
+/* A column's title being renamed, over its header (FR-35). */
+#title-field {
+  position: fixed;
+  z-index: 10;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 2px solid var(--accent);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 600;
+  outline: none;
 }
 
 /* Toolbar. */

@@ -8,6 +8,7 @@ import { keyOf, matches, tooltip } from "../lib/keys.js";
 import { CONFIRM_ABOVE, cellCount, copySize, rangeOf, sumFormat } from "../lib/selection.js";
 import { cycle } from "../lib/tabs.js";
 import { CellEditor } from "./celleditor.js";
+import { CellMenu } from "./cellmenu.js";
 import { ColumnMenu } from "./columnmenu.js";
 import { CopyConfirm } from "./copyconfirm.js";
 import { DiscardQuestion } from "./discard.js";
@@ -22,6 +23,7 @@ import { scroller } from "./scroller.js";
 import { SettingsScreen } from "./settings.js";
 import { SortBar } from "./sortbar.js";
 import { TabStrip } from "./tabs.js";
+import { TitleEditor } from "./titleeditor.js";
 import { UnheldQuestion } from "./unheld.js";
 
 /** The shortcut table (presentation/shortcuts.rs): `[action, keys]` in order. */
@@ -51,6 +53,12 @@ const copyConfirm = new CopyConfirm();
 const editor = new CellEditor(grid, send);
 grid.editor = editor;
 const unheld = new UnheldQuestion(t, send, () => grid.refresh());
+const titles = new TitleEditor(t, send);
+const cellMenu = new CellMenu((action) => {
+  // The item had the keyboard: the grid takes it back for the action.
+  document.getElementById("body").focus();
+  actions[action]?.();
+});
 const discard = new DiscardQuestion();
 const saveAs = new SaveAsQuestion(send);
 const closing = new CloseQuestion(t, send);
@@ -63,6 +71,29 @@ for (const body of document.querySelectorAll(".dialog-body")) {
 for (const id of ["start", "values-list", "cell-options"]) {
   scroller(document.getElementById(id));
 }
+/** Renames the title of `column` of the file shown, over its header (FR-35). */
+function renameTitle(column) {
+  if (!grid.doc?.header || grid.doc.edits.lock !== "open") {
+    return;
+  }
+  const node = document.querySelector(`#header-inner [data-column="${column}"]`);
+  if (node) {
+    titles.start(shown, column, grid.doc.columns[column].title, node);
+  }
+}
+grid.renameTitle = renameTitle;
+menu.rename = renameTitle;
+grid.contextMenu = (x, y) => {
+  const selected = grid.selected();
+  const rows =
+    grid.total === 0
+      ? 0
+      : selected.toEnd
+        ? grid.total - selected.top
+        : selected.bottom - selected.top + 1;
+  const locked = grid.doc.edits.lock !== "open";
+  cellMenu.show(x, y, t, rows, grid.count(rows), locked, shortcuts);
+};
 grid.openMenu = (column, header) => {
   settings.hide();
   help.hide();
@@ -82,8 +113,11 @@ function notice(text) {
   document.getElementById("status-notice").textContent = text;
 }
 
-/** Copies the selection, asking first when it is very large (FR-44). */
-function copySelection() {
+/**
+ * Copies the selection, asking first when it is very large (FR-44); `cut`
+ * clears it once copied.
+ */
+function copySelection(cut = false) {
   if (!grid.doc) {
     return;
   }
@@ -91,7 +125,7 @@ function copySelection() {
   const tab = shown;
   const go = () => {
     copying = { tab, columns: selected.right - selected.left + 1, running: false };
-    send({ type: "copy", tab, range: rangeOf(selected) });
+    send({ type: cut ? "cut" : "copy", tab, range: rangeOf(selected) });
   };
   const cells = cellCount(selected);
   if (cells <= CONFIRM_ABOVE) {
@@ -104,6 +138,16 @@ function copySelection() {
     t("copy.confirm_text", { size }),
     go,
   );
+}
+
+/**
+ * Sends `type` for the cells selected, with `more`, once the grid has the
+ * keyboard: a paste, or a change to whole rows (FR-36, FR-44).
+ */
+function onSelection(type, more = {}) {
+  if (grid.doc && document.activeElement === document.getElementById("body")) {
+    send({ type, tab: shown, range: rangeOf(grid.selected()), ...more });
+  }
 }
 
 /** Clears the cells selected (FR-33), once the grid has the keyboard. */
@@ -158,7 +202,17 @@ const actions = {
   zoom_in: () => zoom("in"),
   zoom_out: () => zoom("out"),
   zoom_reset: () => zoom("reset"),
-  copy: copySelection,
+  copy: () => copySelection(false),
+  cut: () => {
+    if (grid.doc?.edits.lock === "open") {
+      copySelection(true);
+    }
+  },
+  paste: () => onSelection("paste"),
+  insert_rows: () => onSelection("insert-rows"),
+  insert_rows_below: () => onSelection("insert-rows", { below: true }),
+  duplicate_rows: () => onSelection("duplicate-rows"),
+  delete_rows: () => onSelection("delete-rows"),
   edit: () => {
     if (document.activeElement === document.getElementById("body")) {
       editor.start();
@@ -215,6 +269,11 @@ const onCells = new Set([
   "select_all",
   "clear_selection",
   "copy",
+  "cut",
+  "paste",
+  "insert_rows",
+  "duplicate_rows",
+  "delete_rows",
   "edit",
   "clear_cells",
   "undo",

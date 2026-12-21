@@ -23,6 +23,7 @@ use crate::domain::edits::Edits;
 use crate::domain::filter::Matcher;
 use crate::domain::find::Finder;
 use crate::domain::index::{RowIndex, STRIDE};
+use crate::domain::layout::Layout;
 use crate::domain::options::OptionGuess;
 use crate::domain::records::{RecordReader, RecordSpan};
 use crate::domain::sort::Criterion;
@@ -256,7 +257,14 @@ impl Document {
     /// (FR-48 to FR-50).
     #[must_use]
     pub fn save(&self, target: Dialect, edits: Arc<Edits>, sink: Box<dyn Sink>) -> Saving {
-        Saving::start(Arc::clone(&self.source), self.dialect, target, edits, sink)
+        Saving::start(
+            Arc::clone(&self.source),
+            self.dialect,
+            target,
+            edits,
+            self.progress().columns,
+            sink,
+        )
     }
 
     /// Starts writing the cells of `range` in the rows `shown` as TSV.
@@ -362,22 +370,24 @@ fn build_index(bytes: &[u8], data_start: usize, delimiter: u8, shared: &Shared) 
 fn profile_columns(bytes: &[u8], dialect: Dialect, shared: &Shared) {
     let mut types = TypeGuess::new();
     let mut options = OptionGuess::new();
-    shared.profile.run(bytes, dialect, |step| match step {
-        Step::Record(_, reader) => {
-            types.observe(reader.fields());
-            options.observe(reader.fields());
-        }
-        Step::Batch { finished: true } => {
-            let profiles = types
-                .types()
-                .into_iter()
-                .zip(options.options(dialect.encoding))
-                .map(|(kind, options)| ColumnProfile { kind, options })
-                .collect();
-            shared.profiles.set(profiles).ok();
-        }
-        Step::Batch { finished: false } => {}
-    });
+    shared
+        .profile
+        .run(bytes, dialect, &Layout::default(), |step| match step {
+            Step::Record(_, reader) => {
+                types.observe(reader.fields());
+                options.observe(reader.fields());
+            }
+            Step::Batch { finished: true } => {
+                let profiles = types
+                    .types()
+                    .into_iter()
+                    .zip(options.options(dialect.encoding))
+                    .map(|(kind, options)| ColumnProfile { kind, options })
+                    .collect();
+                shared.profiles.set(profiles).ok();
+            }
+            Step::Batch { finished: false } => {}
+        });
 }
 
 #[cfg(test)]

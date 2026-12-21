@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use crate::domain::dialect::Encoding;
 use crate::domain::edits::{Change, Edits, RowMask, Written};
+use crate::domain::layout::Moved;
 
 /// What to do with an edit holding characters the file's encoding cannot
 /// hold, as the user chose.
@@ -20,9 +21,16 @@ pub enum Unheld {
     Switch,
 }
 
-/// The cell or the first cell a change is about: its row in the file and
-/// its column.
-pub type Spot = (usize, usize);
+/// Where a change is: the cell or the first cell it is about, by its row's
+/// key and its column, or the position of the first row it added or
+/// deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    /// A cell: its row's key, and its column.
+    Cell(usize, usize),
+    /// The position of a row.
+    Row(usize),
+}
 
 /// One step of the history: a change, and whether it moved the file to
 /// UTF-8.
@@ -30,6 +38,16 @@ pub type Spot = (usize, usize);
 struct Done {
     change: Change,
     switched: bool,
+}
+
+/// What undoing or redoing a change did: where the change is, and how the
+/// rows it added or deleted moved those shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Undone {
+    /// Where the change is.
+    pub spot: Option<Spot>,
+    /// How rows added or deleted moved those shown, as undone or redone.
+    pub moved: Option<Moved>,
 }
 
 /// The changes made to one file, and their history.
@@ -108,18 +126,139 @@ impl Editor {
         text: &str,
         unheld: Option<Unheld>,
     ) -> Result<(), Vec<char>> {
+        let switched = self.check([text].into_iter(), unheld)?;
+        let written = self.written(text, unheld);
+        let change = Arc::make_mut(&mut self.edits).write(row, column, written);
+        self.record(change, switched);
+        Ok(())
+    }
+
+    /// Writes `cells` at once, each (row, column, text), and adds `rows` at
+    /// the end, at position `end`, shown at `index`, with the texts of
+    /// their cells: one change, as a paste makes (FR-44). Characters the file's encoding cannot hold are
+    /// dealt with as `unheld` says.
+    ///
+    /// # Errors
+    ///
+    /// As [`Editor::write`]. Says how the rows added moved those shown.
+    pub fn write_all(
+        &mut self,
+        cells: &[(usize, usize, String)],
+        rows: Option<(usize, usize, Vec<Vec<String>>)>,
+        unheld: Option<Unheld>,
+    ) -> Result<Option<Moved>, Vec<char>> {
+        let texts = cells.iter().map(|(_, _, text)| text.as_str()).chain(
+            rows.iter()
+                .flat_map(|(_, _, rows)| rows.iter().flatten().map(String::as_str)),
+        );
+        let switched = self.check(texts, unheld)?;
+        let mut changes = Vec::with_capacity(cells.len() + 1);
+        for (row, column, text) in cells {
+            let written = self.written(text, unheld);
+            changes.push(Arc::make_mut(&mut self.edits).write(*row, *column, written));
+        }
+        if let Some((end, index, rows)) = rows {
+            let rows = rows
+                .iter()
+                .map(|row| row.iter().map(|text| self.written(text, unheld)).collect())
+                .collect();
+            changes.push(Arc::make_mut(&mut self.edits).insert_rows(end, rows, index));
+        }
+        if changes.is_empty() {
+            return Ok(None);
+        }
+        let change = Change::Many(changes);
+        let moved = moved(&change);
+        self.record(change, switched);
+        Ok(moved)
+    }
+
+    /// Adds `count` empty rows at `position`, before the row there, shown
+    /// at `index` among the rows shown (FR-36).
+    pub fn insert(&mut self, position: usize, count: usize, index: usize) -> Option<Moved> {
+        if count == 0 {
+            return None;
+        }
+        let change = Arc::make_mut(&mut self.edits).insert(position, count, index);
+        let moved = moved(&change);
+        self.record(change, false);
+        moved
+    }
+
+    /// Adds rows at `position`, before the row there, shown at `index`,
+    /// holding the texts of `rows` (FR-36: duplicates). The texts are those
+    /// of rows already in the file, which its encoding holds as they come.
+    pub fn insert_rows(
+        &mut self,
+        position: usize,
+        rows: &[Vec<String>],
+        index: usize,
+    ) -> Option<Moved> {
+        if rows.is_empty() {
+            return None;
+        }
+        let rows = rows
+            .iter()
+            .map(|row| row.iter().map(|text| self.written(text, None)).collect())
+            .collect();
+        let change = Arc::make_mut(&mut self.edits).insert_rows(position, rows, index);
+        let moved = moved(&change);
+        self.record(change, false);
+        moved
+    }
+
+    /// Deletes the rows at the positions of `runs`, shown from `index` on
+    /// in the order of the runs (FR-36).
+    pub fn delete(&mut self, runs: Vec<std::ops::Range<usize>>, index: usize) -> Option<Moved> {
+        if runs.iter().all(std::ops::Range::is_empty) {
+            return None;
+        }
+        let change = Arc::make_mut(&mut self.edits).delete(runs, index);
+        let moved = moved(&change);
+        self.record(change, false);
+        moved
+    }
+
+    /// Whether `texts` can be written as `unheld` says: with it, whether
+    /// they move the file to UTF-8.
+    ///
+    /// # Errors
+    ///
+    /// Without `unheld`, the characters the encoding cannot hold, each once.
+    fn check<'t>(
+        &self,
+        texts: impl Iterator<Item = &'t str>,
+        unheld: Option<Unheld>,
+    ) -> Result<bool, Vec<char>> {
         let target = self.encoding();
-        let (text, switched) = match (target.encode(text), unheld) {
-            (Ok(_), _) => (text.to_owned(), false),
-            (Err(missing), None) => return Err(missing),
-            (Err(_), Some(Unheld::Keep)) => (target.replace_missing(text), false),
-            (Err(_), Some(Unheld::Switch)) => (text.to_owned(), true),
+        let mut missing: Vec<char> = Vec::new();
+        for text in texts {
+            if let Err(lacking) = target.encode(text) {
+                for character in lacking {
+                    if !missing.contains(&character) {
+                        missing.push(character);
+                    }
+                }
+            }
+        }
+        match unheld {
+            _ if missing.is_empty() => Ok(false),
+            None => Err(missing),
+            Some(Unheld::Keep) => Ok(false),
+            Some(Unheld::Switch) => Ok(true),
+        }
+    }
+
+    /// `text` as a cell holds it, its characters the encoding cannot hold
+    /// dealt with as `unheld` says.
+    fn written(&self, text: &str, unheld: Option<Unheld>) -> Written {
+        let text = match unheld {
+            Some(Unheld::Keep) => self.encoding().replace_missing(text),
+            _ => text.to_owned(),
         };
         // Scans read the file's bytes, in the encoding it was read in.
         let bytes = self.read.encode_lossy(&text);
-        let change = Arc::make_mut(&mut self.edits).write(row, column, Written { text, bytes });
-        self.record(change, switched);
-        Ok(())
+        Written { text, bytes }
     }
 
     /// Clears the cells of `rows` in `columns`, at once whatever their
@@ -129,29 +268,57 @@ impl Editor {
         self.record(change, false);
     }
 
+    /// Writes `text` into every cell of `rows` in `columns`, at once
+    /// whatever their number: one value pasted over a selection (FR-44).
+    /// Characters the file's encoding cannot hold are dealt with as
+    /// `unheld` says.
+    ///
+    /// # Errors
+    ///
+    /// As [`Editor::write`].
+    pub fn fill(
+        &mut self,
+        rows: RowMask,
+        columns: std::ops::Range<usize>,
+        text: &str,
+        unheld: Option<Unheld>,
+    ) -> Result<(), Vec<char>> {
+        let switched = self.check([text].into_iter(), unheld)?;
+        let written = self.written(text, unheld);
+        let change = Arc::make_mut(&mut self.edits).fill(rows, columns, written);
+        self.record(change, switched);
+        Ok(())
+    }
+
     /// Takes back the last change, and says which cell it was about.
-    pub fn undo(&mut self) -> Option<Spot> {
+    pub fn undo(&mut self) -> Option<Undone> {
         let done = self.done.pop()?;
         Arc::make_mut(&mut self.edits).revert(&done.change);
         if done.switched {
             self.utf8 = false;
         }
-        let spot = spot(&done.change);
+        let undone = Undone {
+            spot: spot(&done.change),
+            moved: moved(&done.change).map(|moved| moved.back()),
+        };
         self.undone.push(done);
-        spot
+        Some(undone)
     }
 
     /// Makes again the last change undone, and says which cell it was
     /// about.
-    pub fn redo(&mut self) -> Option<Spot> {
+    pub fn redo(&mut self) -> Option<Undone> {
         let done = self.undone.pop()?;
         Arc::make_mut(&mut self.edits).apply(&done.change);
         if done.switched {
             self.utf8 = true;
         }
-        let spot = spot(&done.change);
+        let redone = Undone {
+            spot: spot(&done.change),
+            moved: moved(&done.change),
+        };
         self.done.push(done);
-        spot
+        Some(redone)
     }
 
     /// Adds a change made to the history. Changes undone can no longer be
@@ -165,11 +332,25 @@ impl Editor {
     }
 }
 
+/// How the rows `change` added or deleted moved those shown, if it did.
+fn moved(change: &Change) -> Option<Moved> {
+    match change {
+        Change::Rows { moved, .. } => Some(moved.clone()),
+        Change::Many(changes) => changes.iter().find_map(moved),
+        Change::Cell { .. } | Change::Fill(_) => None,
+    }
+}
+
 /// The cell `change` is about, or the first one of its block.
 fn spot(change: &Change) -> Option<Spot> {
     match change {
-        Change::Cell { row, column, .. } => Some((*row, *column)),
-        Change::Clear(block) => block.rows().first().map(|row| (row, block.columns().start)),
+        Change::Cell { row, column, .. } => Some(Spot::Cell(*row, *column)),
+        Change::Fill(block) => block
+            .rows()
+            .first()
+            .map(|row| Spot::Cell(row, block.columns().start)),
+        Change::Rows { moved, .. } => moved.first().map(Spot::Row),
+        Change::Many(changes) => changes.first().and_then(spot),
     }
 }
 
@@ -205,13 +386,22 @@ mod tests {
         assert!(editor.is_modified());
         assert!(editor.can_undo());
         assert!(!editor.can_redo());
-        assert_eq!(editor.undo(), Some((5, 0)));
+        assert_eq!(
+            editor.undo().and_then(|undone| undone.spot),
+            Some(Spot::Cell(5, 0))
+        );
         assert_eq!(shown(&editor, 5, 0), None);
         assert_eq!(shown(&editor, 2, 1).as_deref(), Some("um"));
         assert!(editor.can_redo());
-        assert_eq!(editor.undo(), Some((2, 1)));
+        assert_eq!(
+            editor.undo().and_then(|undone| undone.spot),
+            Some(Spot::Cell(2, 1))
+        );
         assert!(!editor.is_modified(), "everything undone");
-        assert_eq!(editor.redo(), Some((2, 1)));
+        assert_eq!(
+            editor.redo().and_then(|undone| undone.spot),
+            Some(Spot::Cell(2, 1))
+        );
         assert_eq!(shown(&editor, 2, 1).as_deref(), Some("um"));
         assert!(editor.is_modified());
     }
@@ -285,12 +475,18 @@ mod tests {
         editor.clear(RowMask::Span(2..1_000_000), 0..3);
         assert_eq!(shown(&editor, 3, 1).as_deref(), Some(""));
         assert_eq!(shown(&editor, 999_999, 2).as_deref(), Some(""));
-        assert_eq!(editor.undo(), Some((2, 0)));
+        assert_eq!(
+            editor.undo().and_then(|undone| undone.spot),
+            Some(Spot::Cell(2, 0))
+        );
         assert_eq!(shown(&editor, 3, 1).as_deref(), Some("x"));
-        assert_eq!(editor.redo(), Some((2, 0)));
+        assert_eq!(
+            editor.redo().and_then(|undone| undone.spot),
+            Some(Spot::Cell(2, 0))
+        );
         // A block of no rows is about no cell.
         editor.clear(RowMask::Span(0..0), 0..1);
-        assert_eq!(editor.undo(), None);
+        assert_eq!(editor.undo().and_then(|undone| undone.spot), None);
     }
 
     #[test]
@@ -301,5 +497,121 @@ mod tests {
         editor.write(0, 0, "b", None).unwrap();
         assert_eq!(job.cell(0, 0).unwrap().text, "a");
         assert_eq!(shown(&editor, 0, 0).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn rows_added_and_deleted_say_how_they_moved() {
+        let mut editor = Editor::new(LATIN);
+        assert_eq!(editor.insert(2, 0, 0), None, "no rows, no change");
+        assert_eq!(
+            editor.delete(std::iter::once(3..3).collect::<Vec<_>>(), 0),
+            None
+        );
+        assert_eq!(editor.insert_rows(0, &[], 0), None);
+        assert!(!editor.is_modified());
+        let added = editor.insert(2, 2, 5).expect("added");
+        assert_eq!(added.runs, std::slice::from_ref(&(2..4)));
+        assert_eq!((added.added, added.index), (true, 5));
+        let deleted = editor.delete(vec![0..1, 3..4], 1).expect("deleted");
+        assert!(!deleted.added);
+        let undone = editor.undo().expect("undone");
+        assert_eq!(undone.moved, Some(deleted.back()));
+        assert_eq!(undone.spot, Some(Spot::Row(0)));
+        let redone = editor.redo().expect("redone");
+        assert_eq!(redone.moved, Some(deleted));
+        editor.undo();
+        assert_eq!(
+            editor.undo().and_then(|undone| undone.spot),
+            Some(Spot::Row(2))
+        );
+        assert!(!editor.is_modified());
+    }
+
+    #[test]
+    fn duplicates_hold_the_texts_of_the_rows() {
+        let mut editor = Editor::new(LATIN);
+        let moved = editor
+            .insert_rows(1, &[vec!["José".to_owned(), String::new()]], 1)
+            .expect("added");
+        let key = editor.edits().layout().key(1);
+        assert_eq!(moved.runs, std::slice::from_ref(&(1..2)));
+        assert_eq!(shown(&editor, key, 0).as_deref(), Some("José"));
+        assert_eq!(
+            editor.edits().cell(key, 0).map(|cell| cell.bytes.clone()),
+            Some(b"Jos\xe9".to_vec())
+        );
+    }
+
+    #[test]
+    fn a_paste_is_one_step() {
+        let mut editor = Editor::new(LATIN);
+        let cells = [(0, 0, "a".to_owned()), (1, 0, "b".to_owned())];
+        assert_eq!(editor.write_all(&cells, None, None), Ok(None));
+        assert_eq!(shown(&editor, 1, 0).as_deref(), Some("b"));
+        editor.undo();
+        assert_eq!(shown(&editor, 0, 0), None);
+        assert!(!editor.is_modified());
+        assert_eq!(
+            editor.write_all(&[], None, None),
+            Ok(None),
+            "nothing, no change"
+        );
+        assert!(!editor.can_undo());
+        // Rows added at the end, in the same step.
+        let moved = editor
+            .write_all(&cells, Some((4, 2, vec![vec!["c".to_owned()]])), None)
+            .expect("pasted")
+            .expect("moved");
+        assert_eq!(
+            (moved.runs.clone(), moved.index),
+            (std::iter::once(4..5).collect::<Vec<_>>(), 2)
+        );
+        assert_eq!(
+            shown(&editor, editor.edits().layout().key(4), 0).as_deref(),
+            Some("c")
+        );
+        let undone = editor.undo().expect("undone");
+        assert_eq!(undone.moved, Some(moved.back()));
+        assert_eq!(undone.spot, Some(Spot::Cell(0, 0)));
+        assert!(editor.edits().layout().is_plain());
+    }
+
+    #[test]
+    fn a_paste_the_file_cannot_hold_waits_for_a_choice() {
+        let mut editor = Editor::new(LATIN);
+        let cells = [(0, 0, "→ ✓".to_owned()), (1, 0, "→".to_owned())];
+        let rows = Some((2, 2, vec![vec!["€ ✗".to_owned()]]));
+        assert_eq!(
+            editor.write_all(&cells, rows.clone(), None),
+            Err(vec!['→', '✓', '✗'])
+        );
+        assert!(!editor.is_modified());
+        editor.write_all(&cells, rows, Some(Unheld::Keep)).unwrap();
+        assert_eq!(shown(&editor, 0, 0).as_deref(), Some("? ?"));
+        assert_eq!(editor.encoding(), LATIN);
+        editor
+            .write_all(&cells, None, Some(Unheld::Switch))
+            .unwrap();
+        assert_eq!(editor.encoding(), Encoding::Utf8 { bom: false });
+        assert_eq!(shown(&editor, 0, 0).as_deref(), Some("→ ✓"));
+    }
+
+    #[test]
+    fn one_value_fills_a_block() {
+        let mut editor = Editor::new(LATIN);
+        assert_eq!(
+            editor.fill(RowMask::Span(0..3), 1..2, "→", None),
+            Err(vec!['→'])
+        );
+        editor.fill(RowMask::Span(0..3), 1..2, "x", None).unwrap();
+        assert_eq!(shown(&editor, 2, 1).as_deref(), Some("x"));
+        assert_eq!(
+            editor.undo().and_then(|undone| undone.spot),
+            Some(Spot::Cell(0, 1))
+        );
+        editor
+            .fill(RowMask::Span(0..1), 0..1, "→", Some(Unheld::Switch))
+            .unwrap();
+        assert_eq!(editor.encoding(), Encoding::Utf8 { bom: false });
     }
 }

@@ -13,9 +13,10 @@ use std::sync::Arc;
 use super::ports::{ByteSource, Sink};
 use super::scan::{Job, Scan};
 use crate::domain::dialect::{Dialect, Encoding, UTF8_BOM};
-use crate::domain::edits::Edits;
+use crate::domain::edits::{Edits, HEADER};
 use crate::domain::index::STRIDE;
-use crate::domain::records::RecordReader;
+use crate::domain::layout::{ADDED, Piece};
+use crate::domain::records::{RecordReader, RecordSpan};
 use crate::domain::write::{blank_lines, push_record, terminator};
 
 /// Why a file was not saved. The file is left as it was.
@@ -49,18 +50,27 @@ pub struct Saving(Job<Result<(), SaveError>>);
 impl Saving {
     /// Starts writing the file in `source`, read as `read` says, with
     /// `edits`, as `target` says, into `sink`, which takes the file's place
-    /// once all is written.
+    /// once all is written. Rows added hold at least `columns` fields.
     #[must_use]
     pub fn start(
         source: Arc<dyn ByteSource>,
         read: Dialect,
         target: Dialect,
         edits: Arc<Edits>,
+        columns: usize,
         sink: Box<dyn Sink>,
     ) -> Self {
         Self(Job::start(read, move |scan| {
             let mut sink = sink;
-            write_file(source.bytes(), read, target, &edits, scan, &mut sink)?;
+            write_file(
+                source.bytes(),
+                read,
+                target,
+                &edits,
+                columns,
+                scan,
+                &mut sink,
+            )?;
             sink.commit()?;
             Ok(())
         }))
@@ -80,7 +90,8 @@ impl Saving {
 }
 
 /// Writes the file in `bytes`, read as `read` says, with `edits`, as
-/// `target` says, to `out`, telling `progress` how far it got.
+/// `target` says, to `out`, telling `progress` how far it got. Rows added
+/// hold at least `columns` fields, so that they read back as rows.
 ///
 /// # Errors
 ///
@@ -91,70 +102,228 @@ pub fn write_file(
     read: Dialect,
     target: Dialect,
     edits: &Edits,
+    columns: usize,
     progress: &Scan,
     out: &mut dyn Write,
 ) -> Result<(), SaveError> {
     let start = read.encoding.preamble_len();
-    let same = target.delimiter == read.delimiter && target.encoding == read.encoding;
     out.write_all(&preamble(target.encoding))?;
-    let mut reader = RecordReader::new(bytes, start, read.delimiter);
-    // Bytes up to here are written; those after wait, to be copied in runs.
-    let mut copied = start;
-    let mut row = if read.has_header { None } else { Some(0) };
-    let mut record = Vec::new();
-    for count in 1.. {
-        let rewrite = !same || row.is_some_and(|row| edits.touches(row));
-        let span = if rewrite {
-            reader.read()
-        } else {
-            reader.skip()
-        };
-        let Some(span) = span else {
-            break;
-        };
-        if rewrite {
-            out.write_all(&bytes[copied..span.start])?;
-            let raw = &bytes[span.start..span.end];
-            record.clear();
-            record.extend_from_slice(blank_lines(raw));
-            if same {
-                let row = row.unwrap_or_default();
-                push_record(
-                    &mut record,
-                    edits.fields(row, reader.fields()),
-                    target.delimiter,
-                );
-            } else {
-                let mut cells = reader.decode(read.encoding);
-                if let Some(row) = row {
-                    edits.patch(row, &mut cells);
+    let mut writer = Writer {
+        bytes,
+        read,
+        target,
+        same: target.delimiter == read.delimiter && target.encoding == read.encoding,
+        edits,
+        columns: columns.max(1),
+        reader: RecordReader::new(bytes, start, read.delimiter),
+        copied: start,
+        done_to: start,
+        open: false,
+        line_end: line_end(bytes),
+        record: Vec::new(),
+        record_number: 0,
+        position: 0,
+        count: 0,
+        progress,
+        out,
+    };
+    if read.has_header {
+        writer.keep(HEADER, None)?;
+    }
+    for piece in edits.layout().pieces() {
+        match piece {
+            Piece::File(keys) => writer.file(keys.clone())?,
+            Piece::Added(keys) => {
+                for key in keys.clone() {
+                    writer.add(key)?;
                 }
-                let encoded = cells
-                    .iter()
-                    .map(|cell| target.encoding.encode(cell))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|missing| SaveError::Unheld { row, missing })?;
-                push_record(
-                    &mut record,
-                    encoded.iter().map(Vec::as_slice),
-                    target.delimiter,
-                );
-            }
-            record.extend_from_slice(terminator(raw));
-            out.write_all(&record)?;
-            copied = span.end;
-        }
-        row = Some(row.map_or(0, |row| row + 1));
-        if count % STRIDE == 0 {
-            progress.reached(span.end);
-            if progress.is_cancelled() {
-                return Err(SaveError::Cancelled);
             }
         }
     }
-    out.write_all(&bytes[copied..])?;
+    writer.file(edits.layout().rest()..ADDED)?;
+    writer.out.write_all(&bytes[writer.copied..])?;
     progress.reached(bytes.len());
     Ok(())
+}
+
+/// A file being written.
+struct Writer<'a, 'o> {
+    bytes: &'a [u8],
+    read: Dialect,
+    target: Dialect,
+    /// Whether the file is saved with the delimiter and encoding it was
+    /// read with.
+    same: bool,
+    edits: &'a Edits,
+    /// The fewest fields a row added has.
+    columns: usize,
+    reader: RecordReader<'a>,
+    /// Bytes up to here are written; those after wait, to be copied in
+    /// runs.
+    copied: usize,
+    /// The end of the line of the last record gone through.
+    done_to: usize,
+    /// Whether the last record kept has no line break after it.
+    open: bool,
+    /// The line break the file's records end with.
+    line_end: &'static [u8],
+    /// The record being written.
+    record: Vec<u8>,
+    /// The record of the file the reader reads next, the header left out.
+    record_number: usize,
+    /// The position of the next data row.
+    position: usize,
+    /// Rows gone through.
+    count: usize,
+    progress: &'a Scan,
+    out: &'o mut dyn Write,
+}
+
+impl Writer<'_, '_> {
+    /// Goes through the records of the file up to the end of `keys`,
+    /// leaving out those before its start, which were deleted.
+    fn file(&mut self, keys: std::ops::Range<usize>) -> Result<(), SaveError> {
+        while self.record_number < keys.start {
+            let Some(span) = self.reader.skip() else {
+                return Ok(());
+            };
+            let (start, end) = self.line(span);
+            self.out.write_all(&self.bytes[self.copied..start])?;
+            self.copied = end;
+            self.record_number += 1;
+            self.went_on()?;
+        }
+        for key in keys {
+            if !self.keep(key, Some(self.position))? {
+                return Ok(());
+            }
+            self.position += 1;
+        }
+        Ok(())
+    }
+
+    /// Writes the next record of the file, the row `key`, at `position`
+    /// among the data rows (none for the header): copied as it is when
+    /// nothing changed it. Says whether there was one.
+    fn keep(&mut self, key: usize, position: Option<usize>) -> Result<bool, SaveError> {
+        let rewrite = !self.same || self.edits.touches(key);
+        let span = if rewrite {
+            self.reader.read()
+        } else {
+            self.reader.skip()
+        };
+        let Some(span) = span else {
+            return Ok(false);
+        };
+        if position.is_some() {
+            self.record_number += 1;
+        }
+        let (start, end) = self.line(span);
+        let raw = &self.bytes[start..end];
+        self.open = terminator(raw).is_empty();
+        if rewrite {
+            self.out.write_all(&self.bytes[self.copied..start])?;
+            self.record.clear();
+            self.record.extend_from_slice(blank_lines(raw));
+            if self.same {
+                push_record(
+                    &mut self.record,
+                    self.edits.fields(key, self.reader.fields()),
+                    self.target.delimiter,
+                );
+            } else {
+                let mut cells = self.reader.decode(self.read.encoding);
+                self.edits.patch(key, &mut cells);
+                self.push_cells(&cells, position)?;
+            }
+            self.record.extend_from_slice(terminator(raw));
+            self.out.write_all(&self.record)?;
+            self.copied = end;
+        }
+        self.went_on()?;
+        Ok(true)
+    }
+
+    /// Where the line of the record read at `span` starts and ends: after
+    /// the line before it, and through its own line break, of which the
+    /// reader leaves a `\n` after a `\r` to the record that follows.
+    fn line(&mut self, span: RecordSpan) -> (usize, usize) {
+        let start = span.start.max(self.done_to);
+        let mut end = span.end;
+        if self.bytes[..end].ends_with(b"\r") && self.bytes.get(end) == Some(&b'\n') {
+            end += 1;
+        }
+        self.done_to = end;
+        (start, end)
+    }
+
+    /// Writes the row added `key`, after the records gone through.
+    fn add(&mut self, key: usize) -> Result<(), SaveError> {
+        self.out.write_all(&self.bytes[self.copied..self.done_to])?;
+        self.copied = self.done_to;
+        if self.open {
+            self.out.write_all(self.line_end)?;
+            self.open = false;
+        }
+        self.record.clear();
+        let mut cells = Vec::new();
+        self.edits.patch(key, &mut cells);
+        cells.resize(cells.len().max(self.columns), String::new());
+        if self.same {
+            // The cells hold their bytes in the file's encoding.
+            let fields: Vec<&[u8]> = self.edits.fields(key, std::iter::empty()).collect();
+            push_record(
+                &mut self.record,
+                (0..cells.len()).map(|column| fields.get(column).copied().unwrap_or_default()),
+                self.target.delimiter,
+            );
+        } else {
+            self.push_cells(&cells, Some(self.position))?;
+        }
+        self.record.extend_from_slice(self.line_end);
+        self.out.write_all(&self.record)?;
+        self.position += 1;
+        self.went_on()
+    }
+
+    /// Writes `cells`, the row at `position`, in the target's encoding.
+    fn push_cells(&mut self, cells: &[String], position: Option<usize>) -> Result<(), SaveError> {
+        let encoded = cells
+            .iter()
+            .map(|cell| self.target.encoding.encode(cell))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|missing| SaveError::Unheld {
+                row: position,
+                missing,
+            })?;
+        push_record(
+            &mut self.record,
+            encoded.iter().map(Vec::as_slice),
+            self.target.delimiter,
+        );
+        Ok(())
+    }
+
+    /// Counts a row gone through, and says how far the save got every
+    /// [`STRIDE`] rows.
+    fn went_on(&mut self) -> Result<(), SaveError> {
+        self.count += 1;
+        if self.count.is_multiple_of(STRIDE) {
+            self.progress.reached(self.done_to);
+            if self.progress.is_cancelled() {
+                return Err(SaveError::Cancelled);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The line break of the file's first line: `\r\n` or `\n`.
+fn line_end(bytes: &[u8]) -> &'static [u8] {
+    match bytes.iter().position(|&byte| byte == b'\n') {
+        Some(at) if at > 0 && bytes[at - 1] == b'\r' => b"\r\n",
+        _ => b"\n",
+    }
 }
 
 /// The bytes a file in `encoding` starts with.
@@ -197,7 +366,7 @@ mod tests {
         change(&mut editor);
         let mut out = Vec::new();
         let scan = Scan::new(read.encoding.preamble_len());
-        write_file(bytes, read, target, editor.edits(), &scan, &mut out)?;
+        write_file(bytes, read, target, editor.edits(), 2, &scan, &mut out)?;
         assert_eq!(scan.scanned(), bytes.len() - read.encoding.preamble_len());
         Ok(out)
     }
@@ -208,6 +377,169 @@ mod tests {
 
     fn write(editor: &mut Editor, row: usize, column: usize, text: &str) {
         editor.write(row, column, text, None).expect("written");
+    }
+
+    #[test]
+    fn rows_come_and_go_in_a_file_of_crlf_lines() {
+        let file = "h\r\na\r\nb\r\nc\r\n";
+        let out = saved(file.as_bytes(), COMMAS, COMMAS, |editor| {
+            editor.delete(std::iter::once(1..2).collect(), 0);
+            editor.insert(1, 1, 0);
+        });
+        assert_eq!(text(out), "h\r\na\r\n,\r\nc\r\n");
+        let rewritten = saved(file.as_bytes(), COMMAS, COMMAS, |editor| {
+            editor.insert(1, 1, 0);
+            // Row b of the file: cells are named by key, not position.
+            write(editor, 1, 0, "B");
+        });
+        assert_eq!(text(rewritten), "h\r\na\r\n,\r\nB\r\nc\r\n");
+    }
+
+    #[test]
+    fn rows_deleted_are_left_out() {
+        let file = "h\n\na\nb\n\nc\nd";
+        let out = saved(file.as_bytes(), COMMAS, COMMAS, |editor| {
+            editor.delete(std::iter::once(1..3).collect(), 0);
+        });
+        assert_eq!(
+            text(out),
+            "h\n\na\nd",
+            "the blank line before c goes with it"
+        );
+        let last = saved(file.as_bytes(), COMMAS, COMMAS, |editor| {
+            editor.delete(std::iter::once(3..4).collect(), 0);
+        });
+        assert_eq!(text(last), "h\n\na\nb\n\nc\n");
+    }
+
+    #[test]
+    fn a_blank_line_goes_with_the_row_after_it() {
+        let file = "h\na\n\nb\nc\n";
+        let out = saved(file.as_bytes(), COMMAS, COMMAS, |editor| {
+            editor.delete(std::iter::once(1..2).collect(), 0);
+        });
+        assert_eq!(text(out), "h\na\nc\n");
+        let crlf = saved(b"h\r\na\r\n\r\nb\r\nc\r\n", COMMAS, COMMAS, |editor| {
+            editor.delete(std::iter::once(1..2).collect(), 0);
+        });
+        assert_eq!(text(crlf), "h\r\na\r\nc\r\n");
+    }
+
+    #[test]
+    fn rows_added_are_written_where_they_are() {
+        let file = "h1,h2\r\na,1\r\nb,2\r\n";
+        let out = saved(file.as_bytes(), COMMAS, COMMAS, |editor| {
+            editor.insert(1, 1, 0);
+            editor.insert_rows(3, &[vec!["x,y".to_owned(), "z".to_owned()]], 0);
+        });
+        assert_eq!(
+            text(out),
+            "h1,h2\r\na,1\r\n,\r\nb,2\r\n\"x,y\",z\r\n",
+            "with the file's line break, and as many fields as the others"
+        );
+    }
+
+    #[test]
+    fn a_row_added_after_a_last_line_with_no_break_starts_a_line() {
+        let out = saved(b"h\na", COMMAS, COMMAS, |editor| {
+            editor.insert(1, 1, 0);
+        });
+        assert_eq!(text(out), "h\na\n,\n", "two fields, as the helper says");
+        let mut editor = Editor::new(UTF8);
+        editor.insert(0, 1, 0);
+        let mut one = Vec::new();
+        let scan = Scan::new(0);
+        write_file(b"h\n", COMMAS, COMMAS, editor.edits(), 0, &scan, &mut one).unwrap();
+        assert_eq!(one, b"h\n\"\"\n", "one empty field, quoted");
+    }
+
+    #[test]
+    fn rows_added_are_written_in_the_target_s_encoding() {
+        let read = dialect(b';', Encoding::Windows1252, true);
+        let out = saved(b"h;i\nJos\xe9;1\n", read, COMMAS, |editor| {
+            editor.insert_rows(0, &[vec!["é".to_owned()]], 0);
+        });
+        assert_eq!(text(out), "h,i\né,\nJosé,1\n");
+        let unheld = saved(
+            b"h\na\n",
+            COMMAS,
+            dialect(b',', Encoding::Windows1252, true),
+            |editor| {
+                editor.insert_rows(1, &[vec!["→".to_owned()]], 0);
+            },
+        );
+        assert_eq!(
+            unheld,
+            Err(SaveError::Unheld {
+                row: Some(1),
+                missing: vec!['→']
+            })
+        );
+    }
+
+    #[test]
+    fn a_character_lacking_in_a_later_row_added_names_that_row() {
+        let unheld = saved(
+            b"h\na\n",
+            COMMAS,
+            dialect(b',', Encoding::Windows1252, true),
+            |editor| {
+                let rows = [
+                    vec!["x".to_owned()],
+                    vec!["y".to_owned()],
+                    vec!["→".to_owned()],
+                ];
+                editor.insert_rows(1, &rows, 0);
+            },
+        );
+        assert_eq!(
+            unheld,
+            Err(SaveError::Unheld {
+                row: Some(3),
+                missing: vec!['→']
+            })
+        );
+    }
+
+    #[test]
+    fn blank_crlf_lines_keep_their_breaks_around_rows_changed() {
+        let file = "h\r\n\r\na\r\n\r\nb\r\n";
+        let out = saved(file.as_bytes(), COMMAS, COMMAS, |editor| {
+            editor.insert(1, 1, 0);
+            write(editor, 1, 0, "B");
+        });
+        assert_eq!(text(out), "h\r\n\r\na\r\n,\r\n\r\nB\r\n");
+        let first = saved(file.as_bytes(), COMMAS, COMMAS, |editor| {
+            editor.delete(std::iter::once(0..1).collect(), 0);
+        });
+        assert_eq!(text(first), "h\r\n\r\nb\r\n");
+    }
+
+    #[test]
+    fn a_title_renamed_rewrites_the_header() {
+        let out = saved(b"id,name\n1,x\n", COMMAS, COMMAS, |editor| {
+            write(editor, HEADER, 1, "full name");
+        });
+        assert_eq!(text(out), "id,full name\n1,x\n");
+    }
+
+    #[test]
+    fn a_whole_stride_of_rows_added_tells_how_far_it_got() {
+        let mut editor = Editor::new(UTF8);
+        editor.insert(0, STRIDE, 0);
+        let scan = Scan::new(0);
+        scan.cancel();
+        let mut out = Vec::new();
+        let result = write_file(b"h\n", COMMAS, COMMAS, editor.edits(), 1, &scan, &mut out);
+        assert_eq!(result, Err(SaveError::Cancelled));
+    }
+
+    #[test]
+    fn the_line_break_of_the_first_line() {
+        assert_eq!(line_end(b"a\r\nb\n"), b"\r\n");
+        assert_eq!(line_end(b"a\nb\r\n"), b"\n");
+        assert_eq!(line_end(b"\nb"), b"\n");
+        assert_eq!(line_end(b"a"), b"\n");
     }
 
     #[test]
@@ -337,7 +669,7 @@ mod tests {
         scan.cancel();
         let mut out = Vec::new();
         let edits = Edits::default();
-        let result = write_file(file.as_bytes(), COMMAS, COMMAS, &edits, &scan, &mut out);
+        let result = write_file(file.as_bytes(), COMMAS, COMMAS, &edits, 1, &scan, &mut out);
         assert_eq!(result, Err(SaveError::Cancelled));
         assert_eq!(scan.scanned(), STRIDE * 2, "stopped after the first stride");
     }
@@ -396,6 +728,7 @@ mod tests {
             COMMAS,
             COMMAS,
             Arc::clone(editor.edits()),
+            1,
             Box::new(sink),
         );
         (saving, kept)

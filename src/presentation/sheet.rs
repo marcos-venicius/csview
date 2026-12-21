@@ -15,7 +15,7 @@ use super::sorts::{self, SortRequest};
 use super::view::{self, Description, Editing, Lock};
 use crate::application::counting::{CountProgress, CountRequest, Counting};
 use crate::application::document::{ColumnProfile, Document, Progress};
-use crate::application::editing::{Editor, Unheld};
+use crate::application::editing::{Editor, Spot, Undone, Unheld};
 use crate::application::filtering::{FilterProgress, Filtering};
 use crate::application::finding::{FindProgress, Finding, Shown};
 use crate::application::options::FileOptions;
@@ -31,12 +31,30 @@ use crate::application::tabs::Tabs;
 use crate::application::zoom::Zoom;
 use crate::domain::collate::Collation;
 use crate::domain::dialect::Dialect;
-use crate::domain::edits::{Edits, RowMask};
+use crate::domain::edits::{Edits, HEADER, RowMask};
 use crate::domain::filter::Matcher;
 use crate::domain::find::{Finder, Found, Hits, Place, Step};
+use crate::domain::layout::{ADDED, Layout, Moved};
 use crate::domain::tally::Tally;
-use crate::domain::tsv::Tsv;
+use crate::domain::tsv::{self, Tsv};
 use crate::domain::types::ColumnType;
+
+/// The most cells pasted at once (FR-44), but for one value filling a
+/// range, which costs the same whatever its size.
+pub const MOST_PASTED: usize = 1_000_000;
+
+/// What came of a change to whole rows, or of a paste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Done.
+    Done,
+    /// Done, but the columns past the last one were left out.
+    ColumnsLeftOut,
+    /// Not done: the rows are not all known yet, or the file cannot change.
+    NotNow,
+    /// Not done: too many cells or rows for one go.
+    TooMany,
+}
 
 /// The most row requests kept waiting for indexing. The grid only asks for
 /// what is on screen and just below it, so older ones are no longer wanted.
@@ -264,7 +282,7 @@ impl Sheet {
             self.start_find();
         }
         let sent = Sent {
-            progress: self.document.progress(),
+            progress: self.progress(),
             filter: self.filter.as_ref().map(Filtering::progress),
             sorting: self.sorting.as_ref().map(Sorting::progress),
             find: self.finding.as_ref().map(Finding::progress),
@@ -278,10 +296,11 @@ impl Sheet {
         }
         self.sent = Some(sent);
         let profiles = self.profiles();
+        let header = self.header();
         Some(view::document(&Description {
             // The encoding it is to be saved in, once a cell needed UTF-8.
             dialect: self.save_dialect(),
-            header: self.document.header(),
+            header: header.as_deref(),
             progress: &sent.progress,
             found: self.document.profiles(),
             profiles: profiles.as_deref(),
@@ -397,9 +416,9 @@ impl Sheet {
         })
     }
 
-    /// Where row `row` of the file (from 0) is among the rows shown, or the
-    /// first row shown after it when it is not shown: (position, row).
-    /// `None` when no row from it on is shown.
+    /// Where the row at position `row` (from 0) is among the rows shown, or
+    /// the first row shown after it when it is not shown: (place shown,
+    /// position). `None` when no row from it on is shown.
     #[must_use]
     pub fn position_of(&self, row: usize) -> Option<(usize, usize)> {
         if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
@@ -414,7 +433,27 @@ impl Sheet {
         if let Some(filter) = &self.filter {
             return filter.at_or_after(row);
         }
-        (row < self.document.progress().rows).then_some((row, row))
+        (row < self.progress().rows).then_some((row, row))
+    }
+
+    /// The rows, as arranged (FR-36).
+    fn layout(&self) -> &Layout {
+        self.editor.edits().layout()
+    }
+
+    /// How far indexing has got, the rows counted as arranged.
+    fn progress(&self) -> Progress {
+        let mut progress = self.document.progress();
+        progress.rows = self.layout().len(progress.rows);
+        progress
+    }
+
+    /// The column titles, as the user renamed them (FR-35), when the file
+    /// has a header.
+    fn header(&self) -> Option<Vec<String>> {
+        let mut titles = self.document.header()?.to_vec();
+        self.editor.edits().patch(HEADER, &mut titles);
+        Some(titles)
     }
 
     /// The rows shown, as a background job walks them.
@@ -536,15 +575,15 @@ impl Sheet {
         discard || !self.is_modified()
     }
 
-    /// The row of the file at `position` among the rows shown, once known.
-    fn file_row(&self, position: usize) -> Option<usize> {
+    /// The position of the row at `place` among the rows shown, once known.
+    fn position_at(&self, place: usize) -> Option<usize> {
         if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
-            return order.get(position).map(|&row| row as usize);
+            return order.get(place).map(|&row| row as usize);
         }
         if let Some(filter) = &self.filter {
-            return filter.runs(position, 1)?.first().map(|&(row, _)| row);
+            return filter.runs(place, 1)?.first().map(|&(row, _)| row);
         }
-        (position < self.document.progress().rows).then_some(position)
+        (place < self.progress().rows).then_some(place)
     }
 
     /// Writes `text` into the cell at `column` of the row at `position`
@@ -566,12 +605,257 @@ impl Sheet {
         if self.locked() {
             return Ok(false);
         }
-        let Some(row) = self.file_row(position) else {
+        let Some(row) = self.position_at(position) else {
             return Ok(false);
         };
-        self.editor.write(row, column, text, unheld)?;
+        self.editor
+            .write(self.layout().key(row), column, text, unheld)?;
         self.changed();
         Ok(true)
+    }
+
+    /// Adds as many empty rows as `range` selects, above its first row or
+    /// below its last (FR-36). With a filter or a sort, they are shown
+    /// there until it runs again (FR-37).
+    pub fn insert_rows(&mut self, range: &Range, below: bool) -> Outcome {
+        if self.locked() {
+            return Outcome::NotNow;
+        }
+        // With no row shown there is none to insert by: a file of a header
+        // alone, or a filter that hides every row, gets one at its end.
+        if self.nothing_shown() {
+            let end = self.progress().rows;
+            if let Some(moved) = self.editor.insert(end, 1, 0) {
+                self.moved(&moved);
+            }
+            return Outcome::Done;
+        }
+        let Some(count) = self.selected_rows(range) else {
+            return Outcome::NotNow;
+        };
+        let last = range.first_row + count - 1;
+        let (place, position) = if below {
+            (
+                last + 1,
+                self.position_at(last).map(|position| position + 1),
+            )
+        } else {
+            (range.first_row, self.position_at(range.first_row))
+        };
+        let Some(position) = position else {
+            return Outcome::NotNow;
+        };
+        if let Some(moved) = self.editor.insert(position, count, place) {
+            self.moved(&moved);
+        }
+        Outcome::Done
+    }
+
+    /// Deletes the rows `range` selects (FR-36): those shown, not the rows
+    /// a filter hides between them.
+    pub fn delete_rows(&mut self, range: &Range) -> Outcome {
+        if self.locked() {
+            return Outcome::NotNow;
+        }
+        let Some(runs) = self.shown_runs(range).filter(|runs| !runs.is_empty()) else {
+            return Outcome::NotNow;
+        };
+        if let Some(moved) = self.editor.delete(runs, range.first_row) {
+            self.moved(&moved);
+        }
+        Outcome::Done
+    }
+
+    /// Adds a copy of each row `range` selects below its last row (FR-36),
+    /// at most [`AT_ONCE`] rows.
+    pub fn duplicate_rows(&mut self, range: &Range) -> Outcome {
+        if self.locked() {
+            return Outcome::NotNow;
+        }
+        let Some(count) = self.selected_rows(range) else {
+            return Outcome::NotNow;
+        };
+        if count > AT_ONCE {
+            return Outcome::TooMany;
+        }
+        let last = range.first_row + count - 1;
+        let (Some(rows), Some(position)) = (
+            self.shown_rows(range.first_row, count),
+            self.position_at(last),
+        ) else {
+            return Outcome::NotNow;
+        };
+        if let Some(moved) = self.editor.insert_rows(position + 1, &rows.cells, last + 1) {
+            self.moved(&moved);
+        }
+        Outcome::Done
+    }
+
+    /// How many rows `range` selects among those shown, once known; none
+    /// is `None`.
+    /// Whether no row is shown, once every row is known.
+    fn nothing_shown(&self) -> bool {
+        self.shown_count() == Some(0)
+    }
+
+    fn selected_rows(&self, range: &Range) -> Option<usize> {
+        let count = self
+            .shown_runs(range)?
+            .iter()
+            .map(std::ops::Range::len)
+            .sum();
+        (count > 0).then_some(count)
+    }
+
+    /// Renames the title of `column` to `text` (FR-35), and says whether it
+    /// could: only a file with a header has titles. Characters the file's
+    /// encoding cannot hold are dealt with as `unheld` says.
+    ///
+    /// # Errors
+    ///
+    /// Without `unheld`, the characters the encoding cannot hold: nothing
+    /// is renamed until the user chooses.
+    pub fn rename(
+        &mut self,
+        column: usize,
+        text: &str,
+        unheld: Option<Unheld>,
+    ) -> Result<bool, Vec<char>> {
+        if self.locked() || self.document.header().is_none() {
+            return Ok(false);
+        }
+        self.editor.write(HEADER, column, text, unheld)?;
+        self.changed();
+        Ok(true)
+    }
+
+    /// Pastes `text`, cells as TSV, into `range` (FR-44), as Google Sheets
+    /// does: from its first cell, in the rows shown, those a filter hides
+    /// left out. One value fills the whole range, and a block repeats to
+    /// fill a range that holds it a whole number of times. Rows past the
+    /// last shown are added at the end; columns past the last are left
+    /// out. Characters the file's encoding cannot hold are dealt with as
+    /// `unheld` says.
+    ///
+    /// # Errors
+    ///
+    /// Without `unheld`, the characters the encoding cannot hold: nothing
+    /// is pasted until the user chooses.
+    pub fn paste(
+        &mut self,
+        range: &Range,
+        text: &str,
+        unheld: Option<Unheld>,
+    ) -> Result<Outcome, Vec<char>> {
+        if self.locked() {
+            return Ok(Outcome::NotNow);
+        }
+        let block = tsv::parse(text);
+        let height = block.len();
+        let width = block.iter().map(Vec::len).max().unwrap_or(0);
+        if height == 0 {
+            return Ok(Outcome::Done);
+        }
+        let columns = self
+            .progress()
+            .columns
+            .max(self.document.header().map_or(0, <[String]>::len));
+        let selected_columns = range.last_column - range.first_column + 1;
+        // With no row shown, the paste adds its rows at the end.
+        let selected_rows = if self.nothing_shown() {
+            Some(height)
+        } else {
+            self.selected_rows(range)
+        };
+        let Some(selected_rows) = selected_rows else {
+            return Ok(Outcome::NotNow);
+        };
+        if height == 1 && width == 1 {
+            return self.fill(range, columns, &block[0][0], unheld);
+        }
+        let repeats =
+            selected_rows.is_multiple_of(height) && selected_columns.is_multiple_of(width);
+        let (rows, width_pasted) = if repeats {
+            (selected_rows, selected_columns)
+        } else {
+            (height, width)
+        };
+        if rows.saturating_mul(width_pasted) > MOST_PASTED {
+            return Ok(Outcome::TooMany);
+        }
+        let kept = width_pasted.min(columns.saturating_sub(range.first_column));
+        let text_at = |row: usize, column: usize| {
+            block[row % height]
+                .get(column % width)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let Some(positions) = self.positions(range.first_row, rows) else {
+            return Ok(Outcome::NotNow);
+        };
+        let layout = self.layout();
+        let cells: Vec<(usize, usize, String)> = positions
+            .iter()
+            .enumerate()
+            .flat_map(|(row, &position)| {
+                let key = layout.key(position);
+                (0..kept)
+                    .map(move |column| (key, range.first_column + column, text_at(row, column)))
+            })
+            .collect();
+        let added = if positions.len() < rows {
+            let (Some(place), true) = (self.shown_count(), self.progress().complete) else {
+                return Ok(Outcome::NotNow);
+            };
+            let added: Vec<Vec<String>> = (positions.len()..rows)
+                .map(|row| {
+                    (0..range.first_column + kept)
+                        .map(|column| {
+                            column
+                                .checked_sub(range.first_column)
+                                .map_or_else(String::new, |column| text_at(row, column))
+                        })
+                        .collect()
+                })
+                .collect();
+            Some((self.progress().rows, place, added))
+        } else {
+            None
+        };
+        match self.editor.write_all(&cells, added, unheld)? {
+            Some(moved) => self.moved(&moved),
+            None => self.changed(),
+        }
+        Ok(if kept < width_pasted {
+            Outcome::ColumnsLeftOut
+        } else {
+            Outcome::Done
+        })
+    }
+
+    /// Writes `text` into every cell of `range`, the columns past the last
+    /// of `columns` left out.
+    fn fill(
+        &mut self,
+        range: &Range,
+        columns: usize,
+        text: &str,
+        unheld: Option<Unheld>,
+    ) -> Result<Outcome, Vec<char>> {
+        let Some(rows) = self.mask(range) else {
+            return Ok(Outcome::NotNow);
+        };
+        let end = (range.last_column + 1).min(columns);
+        if range.first_column < end {
+            self.editor
+                .fill(rows, range.first_column..end, text, unheld)?;
+            self.changed();
+        }
+        Ok(if range.last_column + 1 > columns {
+            Outcome::ColumnsLeftOut
+        } else {
+            Outcome::Done
+        })
     }
 
     /// Clears the cells of `range` (FR-33), and says whether it could: not
@@ -589,60 +873,126 @@ impl Sheet {
         true
     }
 
-    /// The rows of the file at the places of `range` among those shown, once
-    /// known.
+    /// The keys of the rows at the places of `range` among those shown,
+    /// once known.
     fn mask(&self, range: &Range) -> Option<RowMask> {
-        if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
-            let end = range
-                .last_row
-                .map_or(order.len(), |last| last.saturating_add(1).min(order.len()));
-            let rows = order.get(range.first_row..end)?;
-            return Some(RowMask::of(rows.iter().map(|&row| row as usize)));
-        }
-        if let Some(filter) = &self.filter {
-            let end = match range.last_row {
-                Some(last) => last.saturating_add(1),
-                None => self.shown_count()?,
-            };
-            let runs = filter.runs(range.first_row, end.saturating_sub(range.first_row))?;
-            return Some(RowMask::of(
-                runs.iter().flat_map(|&(start, count)| start..start + count),
-            ));
+        let layout = self.layout();
+        if self.sorted.as_ref().and_then(Sorting::order).is_some() || self.filter.is_some() {
+            let runs = self.shown_runs(range)?;
+            let keys: Vec<usize> = runs
+                .iter()
+                .flat_map(|run| layout.keys(run.clone()))
+                .flatten()
+                .collect();
+            return Some(RowMask::of(keys.into_iter()));
         }
         // Every row from the first, read yet or not, when the range goes to
         // the end.
         let end = range
             .last_row
             .map_or(usize::MAX, |last| last.saturating_add(1));
-        Some(RowMask::Span(range.first_row..end))
+        if layout.is_plain() {
+            return Some(RowMask::Span(range.first_row..end));
+        }
+        Some(RowMask::runs(layout.keys(range.first_row..end)))
+    }
+
+    /// The positions of the rows at the places of `range` among those
+    /// shown, in runs in the order shown, once known: through the last row
+    /// shown when the range goes to the end.
+    fn shown_runs(&self, range: &Range) -> Option<Vec<std::ops::Range<usize>>> {
+        let end = match range.last_row {
+            Some(last) => last
+                .saturating_add(1)
+                .min(self.shown_count().unwrap_or(usize::MAX)),
+            None => self.shown_count()?,
+        };
+        let count = end.saturating_sub(range.first_row);
+        if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
+            let rows = order.get(range.first_row..end.min(order.len()))?;
+            return Some(
+                runs_of(rows.iter().map(|&row| row as usize))
+                    .into_iter()
+                    .map(|(start, len)| start..start + len)
+                    .collect(),
+            );
+        }
+        if let Some(filter) = &self.filter {
+            let runs = filter.runs(range.first_row, count)?;
+            return Some(
+                runs.into_iter()
+                    .map(|(start, len)| start..start + len)
+                    .collect(),
+            );
+        }
+        Some(
+            std::iter::once(range.first_row..end)
+                .filter(|run| !run.is_empty())
+                .collect(),
+        )
     }
 
     /// Takes back the last change (FR-45), and says where the cell it was
     /// about is shown now: its place among the rows shown, or the first
     /// shown after it, and its column.
-    pub fn undo(&mut self) -> Option<(usize, usize)> {
+    pub fn undo(&mut self) -> Option<(usize, Option<usize>)> {
         if self.locked() {
             return None;
         }
-        let spot = self.editor.undo();
-        self.changed();
-        self.place_of(spot?)
+        let undone = self.editor.undo();
+        self.undone(undone)
     }
 
     /// Makes again the last change undone, as [`Sheet::undo`] says.
-    pub fn redo(&mut self) -> Option<(usize, usize)> {
+    pub fn redo(&mut self) -> Option<(usize, Option<usize>)> {
         if self.locked() {
             return None;
         }
-        let spot = self.editor.redo();
-        self.changed();
-        self.place_of(spot?)
+        let redone = self.editor.redo();
+        self.undone(redone)
     }
 
-    /// Where the cell at `row` of the file and `column` is shown.
-    fn place_of(&self, (row, column): (usize, usize)) -> Option<(usize, usize)> {
-        self.position_of(row)
-            .map(|(position, _)| (position, column))
+    /// A change was undone or redone, as `undone` says: where it is shown.
+    fn undone(&mut self, undone: Option<Undone>) -> Option<(usize, Option<usize>)> {
+        match undone.as_ref().and_then(|undone| undone.moved.as_ref()) {
+            Some(moved) => self.moved(moved),
+            None => self.changed(),
+        }
+        self.place_of(undone?.spot?)
+    }
+
+    /// Where the change at `spot` is shown: the row's place, and the
+    /// column, unless it is about whole rows.
+    fn place_of(&self, spot: Spot) -> Option<(usize, Option<usize>)> {
+        let (position, column) = match spot {
+            Spot::Cell(row, column) => (self.layout().position(row)?, Some(column)),
+            Spot::Row(position) => (position, None),
+        };
+        self.position_of(position).map(|(place, _)| (place, column))
+    }
+
+    /// Rows were added or deleted, as `moved` says (FR-36, FR-37): the rows
+    /// shown move with them, those added shown where they were put, and
+    /// what was worked out from the rows is worked out again. A filter or a
+    /// sort still going on starts again.
+    fn moved(&mut self, moved: &Moved) {
+        if let Some(filter) = &self.filter {
+            self.filter = filter.moved(moved).or_else(|| {
+                self.matcher
+                    .clone()
+                    .map(|matcher| self.document.filter(matcher, self.overlay()))
+            });
+        }
+        if let Some(sorted) = &self.sorted {
+            self.sorted = sorted.moved(moved);
+        }
+        // A sort waiting for the columns' scan starts from the rows as they
+        // are once it is done (`update`): only one going on starts again.
+        if self.sorting.is_some() {
+            self.start_sort();
+        }
+        self.generation += 1;
+        self.changed();
     }
 
     /// The cells changed: what was worked out from them is worked out again.
@@ -672,7 +1022,7 @@ impl Sheet {
             let progress = filter.progress();
             return progress.complete.then_some(progress.found);
         }
-        let progress = self.document.progress();
+        let progress = self.progress();
         progress.complete.then_some(progress.rows)
     }
 
@@ -997,60 +1347,90 @@ impl Sheet {
     /// [`Sheet::rows`], without the matches of a search, with the user's
     /// changes.
     fn shown_rows(&self, first: usize, count: usize) -> Option<Rows> {
-        let mut rows = self.read_rows(first, count)?;
-        let edits = self.editor.edits();
-        for (index, cells) in rows.cells.iter_mut().enumerate() {
-            let row = rows
-                .numbers
-                .as_ref()
-                .map_or(first + index, |numbers| numbers[index]);
-            edits.patch(row, cells);
-        }
-        Some(rows)
-    }
-
-    /// [`Sheet::shown_rows`] as the file has them.
-    fn read_rows(&self, first: usize, count: usize) -> Option<Rows> {
-        if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
-            let shown = order
-                .iter()
-                .skip(first)
-                .take(count)
-                .map(|&row| row as usize);
-            let runs = runs_of(shown);
-            let cells = self.document.rows_in(&runs)?;
-            let numbers = runs
-                .iter()
-                .flat_map(|&(start, len)| start..start + len)
-                .collect();
+        let layout = self.layout();
+        let numbered =
+            self.filter.is_some() || self.sorted.as_ref().and_then(Sorting::order).is_some();
+        if !numbered && layout.is_plain() {
+            let mut cells = self.document.rows(first, count)?;
+            let edits = self.editor.edits();
+            for (index, row) in cells.iter_mut().enumerate() {
+                edits.patch(first + index, row);
+            }
             return Some(Rows {
-                cells,
-                numbers: Some(numbers),
-                found: None,
-            });
-        }
-        let Some(filter) = &self.filter else {
-            return self.document.rows(first, count).map(|cells| Rows {
                 cells,
                 numbers: None,
                 found: None,
             });
-        };
-        let runs = filter.runs(first, count)?;
-        let cells = self.document.rows_in(&runs)?;
-        let numbers = runs
+        }
+        let positions = self.positions(first, count)?;
+        let keys: Vec<usize> = positions
             .iter()
-            .flat_map(|&(start, len)| start..start + len)
+            .map(|&position| layout.key(position))
             .collect();
+        let mut cells = self.read_keys(&keys)?;
+        let edits = self.editor.edits();
+        for (row, &key) in cells.iter_mut().zip(&keys) {
+            edits.patch(key, row);
+        }
         Some(Rows {
             cells,
-            numbers: Some(numbers),
+            numbers: numbered.then_some(positions),
             found: None,
         })
+    }
+
+    /// The positions of the rows shown at `first` to `first + count`, fewer
+    /// at the end. `None` while they are not all known.
+    fn positions(&self, first: usize, count: usize) -> Option<Vec<usize>> {
+        if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
+            return Some(
+                order
+                    .iter()
+                    .skip(first)
+                    .take(count)
+                    .map(|&row| row as usize)
+                    .collect(),
+            );
+        }
+        if let Some(filter) = &self.filter {
+            let runs = filter.runs(first, count)?;
+            return Some(
+                runs.iter()
+                    .flat_map(|&(start, len)| start..start + len)
+                    .collect(),
+            );
+        }
+        known(&self.progress(), first, count).map(Iterator::collect)
+    }
+
+    /// The cells of the rows named `keys`, as the file has them: none for a
+    /// row added. `None` while indexing has not got to one of them.
+    fn read_keys(&self, keys: &[usize]) -> Option<Vec<Vec<String>>> {
+        let runs = runs_of(keys.iter().copied().filter(|&key| key < ADDED));
+        let mut read = self.document.rows_in(&runs)?.into_iter();
+        let mut rows = Vec::with_capacity(keys.len());
+        for &key in keys {
+            if key >= ADDED {
+                rows.push(Vec::new());
+            } else if let Some(row) = read.next() {
+                rows.push(row);
+            }
+        }
+        Some(rows)
     }
 }
 
 /// `rows` as runs of consecutive rows: (first row, count).
+/// The rows `first` to `first + count` of a file indexed as far as
+/// `progress` says, fewer at its end: `None` while some are not indexed yet.
+fn known(progress: &Progress, first: usize, count: usize) -> Option<std::ops::Range<usize>> {
+    let end = first.saturating_add(count);
+    if !progress.complete && end > progress.rows {
+        return None;
+    }
+    Some(first..end.min(progress.rows))
+}
+
 fn runs_of(rows: impl IntoIterator<Item = usize>) -> Vec<(usize, usize)> {
     let mut runs: Vec<(usize, usize)> = Vec::new();
     for row in rows {
@@ -2211,12 +2591,12 @@ mod tests {
         assert_eq!(cells(&sheet)[0], ["1", "Rio", "", "x"]);
         // A row not read yet cannot be written.
         assert_eq!(sheet.write(2, 0, "3", None), Ok(false));
-        assert_eq!(sheet.undo(), Some((0, 3)));
-        assert_eq!(sheet.undo(), Some((1, 1)));
+        assert_eq!(sheet.undo(), Some((0, Some(3))));
+        assert_eq!(sheet.undo(), Some((1, Some(1))));
         assert_eq!(cells(&sheet), [["1", "Rio"], ["2", "Belem"]]);
         assert!(!sheet.is_modified());
         assert_eq!(sheet.undo(), None);
-        assert_eq!(sheet.redo(), Some((1, 1)));
+        assert_eq!(sheet.redo(), Some((1, Some(1))));
         assert_eq!(cells(&sheet)[1], ["2", "Natal"]);
     }
 
@@ -2262,8 +2642,8 @@ mod tests {
             [["4", "Manaus"], ["3", "Recife"], ["1", "Rio"]]
         );
         // Undone, the cursor goes where the cell is shown.
-        assert_eq!(sheet.undo(), Some((0, 1)));
-        assert_eq!(sheet.undo(), Some((1, 1)));
+        assert_eq!(sheet.undo(), Some((0, Some(1))));
+        assert_eq!(sheet.undo(), Some((1, Some(1))));
     }
 
     #[test]
@@ -2403,7 +2783,7 @@ mod tests {
                 ["4", "Natal", "RN"]
             ]
         );
-        assert_eq!(sheet.undo(), Some((1, 1)));
+        assert_eq!(sheet.undo(), Some((1, Some(1))));
         // Filtered: the rows shown, not those between them.
         sheet.set_filter(Some(not_empty(&sheet, 1)));
         filtered(&sheet);
@@ -2478,5 +2858,536 @@ mod tests {
         assert_eq!(sheet.update().unwrap()["encoding"], "windows-1252");
         sheet.redo();
         assert_eq!(sheet.write(0, 1, "✓", None), Ok(true), "UTF-8 from then on");
+    }
+
+    /// The first field of each row shown, and the row numbers shown.
+    fn numbered(sheet: &Sheet) -> (Vec<String>, Vec<usize>) {
+        filtered_if_any(sheet);
+        let rows = sheet.rows(0, 100).expect("the rows");
+        let count = rows.cells.len();
+        let numbers = rows.numbers.unwrap_or_else(|| (0..count).collect());
+        let firsts = rows
+            .cells
+            .into_iter()
+            .map(|row| row.first().cloned().unwrap_or_default())
+            .collect();
+        (firsts, numbers)
+    }
+
+    fn rows_of(sheet: &Sheet) -> Vec<String> {
+        numbered(sheet).0
+    }
+
+    /// The rows `first` to `last` (from 0), every column.
+    fn whole(first: usize, last: usize) -> Range {
+        block((first, Some(last)), (0, 1))
+    }
+
+    #[test]
+    fn rows_are_known_once_indexed() {
+        let mut progress = Progress {
+            bytes_scanned: 0,
+            bytes_total: 0,
+            rows: 10,
+            complete: false,
+            columns: 1,
+            ragged_rows: 0,
+            profile_scanned: 0,
+            profile_complete: false,
+        };
+        assert_eq!(
+            known(&progress, 2, 8),
+            Some(2..10),
+            "up to the last indexed"
+        );
+        assert_eq!(known(&progress, 2, 9), None, "one more is not known yet");
+        assert_eq!(known(&progress, 0, 3), Some(0..3));
+        progress.complete = true;
+        assert_eq!(known(&progress, 2, 9), Some(2..10), "fewer at the end");
+        let none = |first: usize| known(&progress, first, 3).map(|rows| (rows.start, rows.len()));
+        assert_eq!(none(12), Some((12, 0)), "none past it");
+        assert_eq!(none(usize::MAX), Some((usize::MAX, 0)));
+    }
+
+    #[test]
+    fn a_row_is_added_to_a_file_of_a_header_alone() {
+        for below in [false, true] {
+            let mut sheet = sheet("a.csv", b"id,v\n");
+            indexed(&sheet);
+            assert_eq!(sheet.insert_rows(&whole(0, 0), below), Outcome::Done);
+            assert_eq!(rows_of(&sheet), [""]);
+            assert_eq!(sheet.update().unwrap()["rows"], 1);
+            assert_eq!(sheet.insert_rows(&whole(0, 0), below), Outcome::Done);
+            assert_eq!(rows_of(&sheet), ["", ""], "then by the row selected");
+        }
+    }
+
+    #[test]
+    fn a_row_is_added_at_the_end_when_a_filter_hides_every_row() {
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"id,v\na,1\nb,2\n");
+        indexed(&sheet);
+        let none =
+            json!([{ "column": 1, "rule": { "kind": "number", "order": "gt", "value": "5" } }]);
+        assert_eq!(sheet.apply(requests(none), EnUs), Ok(()));
+        assert_eq!(rows_of(&sheet), Vec::<String>::new());
+        assert_eq!(sheet.insert_rows(&whole(0, 0), false), Outcome::Done);
+        assert_eq!(numbered(&sheet), (vec![String::new()], vec![2]));
+    }
+
+    #[test]
+    fn a_paste_into_a_file_of_a_header_alone_adds_its_rows() {
+        let mut sheet = sheet("a.csv", b"id,v\n");
+        indexed(&sheet);
+        assert_eq!(
+            sheet.paste(&block((0, Some(0)), (0, 0)), "a\t1\nb\t2", None),
+            Ok(Outcome::Done)
+        );
+        assert_eq!(rows_of(&sheet), ["a", "b"]);
+        assert_eq!(sheet.rows(0, 2).unwrap().cells[1], ["b", "2"]);
+    }
+
+    #[test]
+    fn rows_are_added_above_or_below_the_selection() {
+        let mut sheet = sheet("a.csv", b"id,v\na,1\nb,2\nc,3\n");
+        indexed(&sheet);
+        assert_eq!(sheet.insert_rows(&whole(1, 2), false), Outcome::Done);
+        assert_eq!(rows_of(&sheet), ["a", "", "", "b", "c"]);
+        assert!(sheet.is_modified());
+        assert_eq!(sheet.update().unwrap()["rows"], 5);
+        assert_eq!(sheet.insert_rows(&whole(0, 0), true), Outcome::Done);
+        assert_eq!(rows_of(&sheet), ["a", "", "", "", "b", "c"]);
+        // A cell of a row added is written like any other.
+        assert_eq!(sheet.write(1, 0, "new", None), Ok(true));
+        assert_eq!(rows_of(&sheet), ["a", "new", "", "", "b", "c"]);
+        sheet.undo();
+        assert_eq!(sheet.undo(), Some((1, None)));
+        assert_eq!(rows_of(&sheet), ["a", "", "", "b", "c"]);
+        sheet.undo();
+        assert_eq!(rows_of(&sheet), ["a", "b", "c"]);
+        assert!(!sheet.is_modified());
+        assert_eq!(sheet.redo(), Some((1, None)));
+        assert_eq!(rows_of(&sheet), ["a", "", "", "b", "c"]);
+    }
+
+    #[test]
+    fn rows_are_deleted_and_the_rest_renumbered() {
+        let mut sheet = sheet("a.csv", b"id\na\nb\nc\nd\n");
+        indexed(&sheet);
+        assert_eq!(sheet.delete_rows(&whole(1, 2)), Outcome::Done);
+        assert_eq!(rows_of(&sheet), ["a", "d"]);
+        assert_eq!(sheet.position_of(1), Some((1, 1)), "row 2 is now d");
+        assert_eq!(sheet.update().unwrap()["rows"], 2);
+        sheet.undo();
+        assert_eq!(rows_of(&sheet), ["a", "b", "c", "d"]);
+        // To the end of the rows shown.
+        assert_eq!(sheet.delete_rows(&block((2, None), (0, 0))), Outcome::Done);
+        assert_eq!(rows_of(&sheet), ["a", "b"]);
+    }
+
+    #[test]
+    fn rows_are_duplicated_below_the_selection() {
+        let mut sheet = sheet("a.csv", b"id,v\na,1\nb,2\nc,3\n");
+        indexed(&sheet);
+        sheet.write(1, 1, "two", None).unwrap();
+        assert_eq!(sheet.duplicate_rows(&whole(0, 1)), Outcome::Done);
+        assert_eq!(rows_of(&sheet), ["a", "b", "a", "b", "c"]);
+        assert_eq!(cells(&sheet)[3], ["b", "two"], "with its changes");
+        // A copy is a row of its own.
+        sheet.write(2, 0, "A", None).unwrap();
+        assert_eq!(rows_of(&sheet), ["a", "b", "A", "b", "c"]);
+    }
+
+    #[test]
+    fn duplicating_too_many_rows_at_once_is_refused() {
+        let text = format!("id\n{}", "x\n".repeat(AT_ONCE + 1));
+        let mut sheet = sheet("a.csv", text.as_bytes());
+        indexed(&sheet);
+        assert_eq!(
+            sheet.duplicate_rows(&block((0, None), (0, 0))),
+            Outcome::TooMany
+        );
+        assert!(!sheet.is_modified());
+        assert_eq!(sheet.duplicate_rows(&whole(0, AT_ONCE - 1)), Outcome::Done);
+    }
+
+    #[test]
+    fn a_row_added_under_a_filter_stays_shown() {
+        let mut sheet = sheet("a.csv", b"id,note\na,x\nb,\nc,y\n");
+        indexed(&sheet);
+        sheet.set_filter(Some(not_empty(&sheet, 1)));
+        assert_eq!(numbered(&sheet), (vec!["a".into(), "c".into()], vec![0, 2]));
+        assert_eq!(sheet.insert_rows(&whole(1, 1), false), Outcome::Done);
+        assert_eq!(
+            numbered(&sheet),
+            (vec!["a".into(), String::new(), "c".into()], vec![0, 2, 3])
+        );
+        assert_eq!(sheet.insert_rows(&whole(2, 2), true), Outcome::Done);
+        assert_eq!(numbered(&sheet).1, [0, 2, 3, 4]);
+        sheet.undo();
+        sheet.undo();
+        assert_eq!(numbered(&sheet), (vec!["a".into(), "c".into()], vec![0, 2]));
+        // Run again, the filter hides the empty row.
+        sheet.redo();
+        let matcher = not_empty(&sheet, 1);
+        sheet.set_filter(Some(matcher));
+        assert_eq!(numbered(&sheet), (vec!["a".into(), "c".into()], vec![0, 3]));
+    }
+
+    #[test]
+    fn deleting_under_a_filter_leaves_the_rows_it_hides() {
+        let mut sheet = sheet("a.csv", b"id,note\na,x\nb,\nc,y\nd,z\n");
+        indexed(&sheet);
+        sheet.set_filter(Some(not_empty(&sheet, 1)));
+        filtered(&sheet);
+        assert_eq!(sheet.delete_rows(&whole(0, 1)), Outcome::Done);
+        assert_eq!(numbered(&sheet), (vec!["d".into()], vec![1]));
+        sheet.set_filter(None);
+        assert_eq!(rows_of(&sheet), ["b", "d"]);
+        sheet.undo();
+        assert_eq!(rows_of(&sheet), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn rows_added_and_deleted_under_a_sort_stay_where_they_were_put() {
+        let mut sheet = sheet("a.csv", b"id\nb\nc\na\n");
+        indexed(&sheet);
+        sheet.set_sort(sort_by(0, "ascending"), Language::EnUs);
+        sorted(&mut sheet);
+        assert_eq!(
+            numbered(&sheet),
+            (vec!["a".into(), "b".into(), "c".into()], vec![2, 0, 1])
+        );
+        assert_eq!(sheet.insert_rows(&whole(0, 0), true), Outcome::Done);
+        // Below a, which is the last row of the file.
+        assert_eq!(
+            numbered(&sheet),
+            (
+                vec!["a".into(), String::new(), "b".into(), "c".into()],
+                vec![2, 3, 0, 1]
+            )
+        );
+        assert_eq!(sheet.delete_rows(&whole(2, 2)), Outcome::Done);
+        assert_eq!(
+            numbered(&sheet),
+            (vec!["a".into(), String::new(), "c".into()], vec![1, 2, 0])
+        );
+        sheet.undo();
+        assert_eq!(
+            numbered(&sheet),
+            (
+                vec!["a".into(), String::new(), "b".into(), "c".into()],
+                vec![2, 3, 0, 1]
+            )
+        );
+        sheet.undo();
+        assert_eq!(
+            numbered(&sheet),
+            (vec!["a".into(), "b".into(), "c".into()], vec![2, 0, 1])
+        );
+    }
+
+    #[test]
+    fn a_sort_going_on_starts_again_when_rows_change() {
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"id\nb\na\n");
+        indexed(&sheet);
+        sheet.set_sort(sort_by(0, "descending"), EnUs);
+        assert!(sheet.sorting.is_some());
+        assert_eq!(sheet.insert_rows(&whole(0, 0), false), Outcome::Done);
+        sorted(&mut sheet);
+        assert_eq!(
+            numbered(&sheet),
+            (vec!["b".into(), "a".into(), String::new()], vec![1, 2, 0]),
+            "the row added is sorted too"
+        );
+    }
+
+    #[test]
+    fn a_sort_waiting_for_the_columns_sorts_the_rows_added() {
+        let mut sheet = sheet("a.csv", b"id\nb\na\n");
+        indexed(&sheet);
+        sheet.sort = sort_by(0, "ascending");
+        sheet.sort_waits = true;
+        assert_eq!(sheet.insert_rows(&whole(0, 0), false), Outcome::Done);
+        sorted(&mut sheet);
+        assert_eq!(rows_of(&sheet), ["a", "b", ""]);
+    }
+
+    #[test]
+    fn rows_added_or_deleted_number_the_rows_again() {
+        let mut sheet = sheet("a.csv", b"id\na\nb\n");
+        indexed(&sheet);
+        assert_eq!(sheet.generation(), 0);
+        sheet.insert_rows(&whole(0, 0), false);
+        assert_eq!(sheet.generation(), 1);
+        sheet.delete_rows(&whole(0, 0));
+        assert_eq!(sheet.generation(), 2);
+        sheet.paste(&whole(0, 0), "x\ty", None).unwrap();
+        assert_eq!(sheet.generation(), 2, "cells changed, rows did not");
+    }
+
+    #[test]
+    fn a_row_in_the_middle_is_duplicated_below_it() {
+        let mut sheet = sheet("a.csv", b"id\na\nb\nc\n");
+        indexed(&sheet);
+        assert_eq!(sheet.duplicate_rows(&whole(1, 1)), Outcome::Done);
+        assert_eq!(rows_of(&sheet), ["a", "b", "b", "c"]);
+    }
+
+    #[test]
+    fn rows_duplicated_under_a_sort_follow_the_selection() {
+        use crate::application::settings::Language::EnUs;
+        let mut sheet = sheet("a.csv", b"id\na\nb\nc\n");
+        indexed(&sheet);
+        sheet.set_sort(sort_by(0, "descending"), EnUs);
+        sorted(&mut sheet);
+        assert_eq!(sheet.duplicate_rows(&whole(0, 1)), Outcome::Done);
+        assert_eq!(
+            numbered(&sheet),
+            (
+                vec!["c".into(), "b".into(), "c".into(), "b".into(), "a".into()],
+                vec![4, 1, 2, 3, 0]
+            )
+        );
+    }
+
+    #[test]
+    fn nothing_to_duplicate_or_paste_on_past_the_rows() {
+        let mut sheet = sheet("a.csv", b"id\na\n");
+        indexed(&sheet);
+        assert_eq!(sheet.duplicate_rows(&whole(5, 5)), Outcome::NotNow);
+        assert_eq!(sheet.paste(&whole(5, 5), "x\ty", None), Ok(Outcome::NotNow));
+        assert!(!sheet.is_modified());
+        let mut empty = self::sheet("a.csv", b"id\n");
+        indexed(&empty);
+        assert_eq!(empty.duplicate_rows(&whole(0, 0)), Outcome::NotNow);
+    }
+
+    #[test]
+    fn a_block_repeats_only_across_the_columns_selected() {
+        let header = (0..14)
+            .map(|n| format!("c{n}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let text = format!("{header}\n{}\n", ",".repeat(13));
+        let mut sheet = sheet("a.csv", text.as_bytes());
+        indexed(&sheet);
+        assert_eq!(
+            sheet.paste(&block((0, Some(0)), (4, 4)), "a\tb\tc", None),
+            Ok(Outcome::Done)
+        );
+        let row = &cells(&sheet)[0];
+        assert_eq!(row[4..8], ["a", "b", "c", ""]);
+    }
+
+    #[test]
+    fn as_many_cells_as_the_most_pasted_can_be_pasted() {
+        let mut sheet = sheet("a.csv", b"a\n1\n");
+        indexed(&sheet);
+        let row = vec!["x"; MOST_PASTED].join("\t");
+        assert_eq!(
+            sheet.paste(&whole(0, 0), &row, None),
+            Ok(Outcome::ColumnsLeftOut)
+        );
+        assert_eq!(cells(&sheet)[0], ["x"]);
+        let more = format!("{row}\tx");
+        assert_eq!(sheet.paste(&whole(0, 0), &more, None), Ok(Outcome::TooMany));
+    }
+
+    #[test]
+    fn one_value_fills_more_cells_than_the_most_pasted() {
+        let mut sheet = sheet("a.csv", b"a,b\n1,2\n");
+        indexed(&sheet);
+        let wide = block((0, Some(0)), (0, MOST_PASTED));
+        assert_eq!(sheet.paste(&wide, "x", None), Ok(Outcome::ColumnsLeftOut));
+        assert_eq!(cells(&sheet)[0], ["x", "x"]);
+        let past = block((0, Some(0)), (2, 3));
+        assert_eq!(sheet.paste(&past, "y", None), Ok(Outcome::ColumnsLeftOut));
+        assert!(sheet.undo().is_some());
+        assert_eq!(
+            cells(&sheet)[0],
+            ["1", "2"],
+            "nothing to undo past the columns"
+        );
+    }
+
+    #[test]
+    fn rows_cannot_change_in_a_read_only_file() {
+        let mut sheet = sheet("a.csv", b"id\na\n");
+        indexed(&sheet);
+        sheet.readonly = true;
+        assert_eq!(sheet.insert_rows(&whole(0, 0), false), Outcome::NotNow);
+        assert_eq!(sheet.delete_rows(&whole(0, 0)), Outcome::NotNow);
+        assert_eq!(sheet.duplicate_rows(&whole(0, 0)), Outcome::NotNow);
+        assert_eq!(sheet.paste(&whole(0, 0), "x", None), Ok(Outcome::NotNow));
+        assert_eq!(sheet.rename(0, "x", None), Ok(false));
+        assert!(!sheet.is_modified());
+    }
+
+    #[test]
+    fn rows_not_known_yet_cannot_change() {
+        let mut sheet = sheet("a.csv", b"id\na\n");
+        indexed(&sheet);
+        assert_eq!(sheet.insert_rows(&whole(5, 5), false), Outcome::NotNow);
+        assert_eq!(sheet.delete_rows(&whole(5, 6)), Outcome::NotNow);
+        assert_eq!(sheet.duplicate_rows(&whole(5, 5)), Outcome::NotNow);
+        assert!(!sheet.is_modified());
+    }
+
+    #[test]
+    fn a_title_is_renamed() {
+        let mut titled = sheet("a.csv", b"id,name\n1,x\n");
+        indexed(&titled);
+        assert_eq!(titled.rename(1, "nome", None), Ok(true));
+        assert_eq!(titled.update().unwrap()["columns"][1]["title"], "nome");
+        assert!(titled.is_modified());
+        titled.undo();
+        assert_eq!(titled.update().unwrap()["columns"][1]["title"], "name");
+        let mut plain = sheet("b.csv", b"1,2\n3,4\n");
+        indexed(&plain);
+        assert_eq!(
+            plain.rename(0, "x", None),
+            Ok(false),
+            "no header, no titles"
+        );
+        let mut latin = sheet("c.csv", b"id,nome\n1,Jos\xe9\n");
+        indexed(&latin);
+        assert_eq!(latin.rename(0, "→", None), Err(vec!['→']));
+    }
+
+    #[test]
+    fn a_block_is_pasted_from_the_first_cell() {
+        let mut sheet = sheet("a.csv", b"a,b,c\n1,2,3\n4,5,6\n7,8,9\n");
+        indexed(&sheet);
+        assert_eq!(
+            sheet.paste(&block((1, Some(1)), (1, 1)), "x\ty\nz\tw\n", None),
+            Ok(Outcome::Done)
+        );
+        assert_eq!(
+            cells(&sheet),
+            [["1", "2", "3"], ["4", "x", "y"], ["7", "z", "w"]]
+        );
+        sheet.undo();
+        assert_eq!(cells(&sheet)[1], ["4", "5", "6"], "undone in one step");
+        assert!(!sheet.is_modified());
+    }
+
+    #[test]
+    fn one_value_fills_the_selection() {
+        let mut sheet = sheet("a.csv", b"a,b\n1,2\n3,4\n5,6\n");
+        indexed(&sheet);
+        assert_eq!(
+            sheet.paste(&block((0, None), (1, 1)), "x", None),
+            Ok(Outcome::Done)
+        );
+        assert_eq!(cells(&sheet), [["1", "x"], ["3", "x"], ["5", "x"]]);
+        assert_eq!(
+            sheet.paste(&block((0, Some(0)), (1, 2)), "y", None),
+            Ok(Outcome::ColumnsLeftOut)
+        );
+        assert_eq!(cells(&sheet)[0], ["1", "y"]);
+        assert_eq!(
+            sheet.paste(&block((0, Some(1)), (2, 3)), "z", None),
+            Ok(Outcome::ColumnsLeftOut),
+            "nothing in the columns there are"
+        );
+        assert_eq!(cells(&sheet)[1], ["3", "x"]);
+    }
+
+    #[test]
+    fn a_block_repeats_over_a_selection_that_holds_it_whole() {
+        let mut sheet = sheet("a.csv", b"a,b\n1,2\n3,4\n5,6\n7,8\n");
+        indexed(&sheet);
+        assert_eq!(
+            sheet.paste(&block((0, Some(3)), (0, 1)), "x\ny", None),
+            Ok(Outcome::Done)
+        );
+        assert_eq!(
+            cells(&sheet),
+            [["x", "x"], ["y", "y"], ["x", "x"], ["y", "y"]]
+        );
+        // Three rows do not hold two a whole number of times: pasted once.
+        sheet.undo();
+        assert_eq!(
+            sheet.paste(&block((0, Some(2)), (0, 0)), "x\ny", None),
+            Ok(Outcome::Done)
+        );
+        assert_eq!(rows_of(&sheet), ["x", "y", "5", "7"]);
+    }
+
+    #[test]
+    fn a_paste_past_the_last_row_adds_rows_and_leaves_out_columns() {
+        let mut sheet = sheet("a.csv", b"a,b\n1,2\n3,4\n");
+        indexed(&sheet);
+        assert_eq!(
+            sheet.paste(&block((1, Some(1)), (1, 1)), "x\ty\nz\tw\nv\tu", None),
+            Ok(Outcome::ColumnsLeftOut)
+        );
+        assert_eq!(
+            cells(&sheet),
+            [vec!["1", "2"], vec!["3", "x"], vec!["", "z"], vec!["", "v"]]
+        );
+        assert_eq!(sheet.update().unwrap()["rows"], 4);
+        sheet.undo();
+        assert_eq!(cells(&sheet), [["1", "2"], ["3", "4"]]);
+    }
+
+    #[test]
+    fn a_paste_goes_in_the_rows_shown() {
+        let mut sheet = sheet("a.csv", b"id,note\na,x\nb,\nc,y\n");
+        indexed(&sheet);
+        sheet.set_filter(Some(not_empty(&sheet, 1)));
+        filtered(&sheet);
+        assert_eq!(
+            sheet.paste(&whole(0, 0), "1\n2\n3", None),
+            Ok(Outcome::Done)
+        );
+        assert_eq!(
+            numbered(&sheet),
+            (vec!["1".into(), "2".into(), "3".into()], vec![0, 2, 3])
+        );
+        sheet.set_filter(None);
+        assert_eq!(rows_of(&sheet), ["1", "b", "2", "3"]);
+    }
+
+    #[test]
+    fn too_large_a_paste_is_refused() {
+        let mut sheet = sheet("a.csv", b"a\n1\n");
+        indexed(&sheet);
+        let text = "x\n".repeat(MOST_PASTED + 1);
+        assert_eq!(sheet.paste(&whole(0, 0), &text, None), Ok(Outcome::TooMany));
+        assert_eq!(sheet.paste(&whole(0, 0), "", None), Ok(Outcome::Done));
+        assert!(!sheet.is_modified());
+    }
+
+    #[test]
+    fn a_paste_the_file_cannot_hold_waits_for_a_choice() {
+        let mut sheet = sheet("a.csv", b"id,nome\n1,Jos\xe9\n");
+        indexed(&sheet);
+        assert_eq!(sheet.paste(&whole(0, 0), "→\tx", None), Err(vec!['→']));
+        assert_eq!(
+            sheet.paste(&block((0, Some(0)), (0, 1)), "→", None),
+            Err(vec!['→'])
+        );
+        assert!(!sheet.is_modified());
+        assert_eq!(
+            sheet.paste(&whole(0, 0), "→\tx", Some(Unheld::Keep)),
+            Ok(Outcome::Done)
+        );
+        assert_eq!(cells(&sheet)[0], ["?", "x"]);
+    }
+
+    #[test]
+    fn a_block_cleared_covers_the_rows_as_arranged() {
+        let mut sheet = sheet("a.csv", b"id,v\na,1\nb,2\nc,3\n");
+        indexed(&sheet);
+        sheet.insert_rows(&whole(0, 0), true);
+        sheet.write(1, 1, "n", None).unwrap();
+        assert!(sheet.clear(&block((1, None), (1, 1))));
+        assert_eq!(
+            cells(&sheet),
+            [vec!["a", "1"], vec!["", ""], vec!["b", ""], vec!["c", ""]]
+        );
     }
 }
