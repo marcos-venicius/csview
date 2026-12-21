@@ -291,11 +291,16 @@ permission (FR-47).
 
 ## 13. Settings
 
-- **FR-60** A settings screen (`Ctrl+,` or the toolbar button) with only two options:
+- **FR-60** A settings screen (`Ctrl+,` or the toolbar button) with these options:
   - **Language:** pt-BR / en-US. By default it follows the system locale; if the locale is
     not recognized, it uses en-US.
   - **Theme:** Sereno Dark / Sereno Light / System. The default is **System**, which
     follows system theme changes in real time.
+  - **How to read files**, the defaults for every file: "First row is header" (FR-15),
+    delimiter (FR-13) and encoding (FR-14), each either detected automatically (the
+    default) or fixed. A file's own choice, made in its "File options" panel and
+    remembered with it in the recent list, comes first, then the command-line flags
+    (FR-04), then these defaults, then detection.
 - **FR-61** Changes take effect immediately, without restarting, in all tabs.
 - **FR-62** Settings are stored in `~/.config/csview/config.toml`. Recent files, zoom and
   window size are stored in `~/.local/state/csview/`.
