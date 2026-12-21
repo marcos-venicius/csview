@@ -96,6 +96,12 @@ export class FileOptionsPanel extends Modal {
       return;
     }
     this.hide();
+    this.asked = options;
     this.send({ type: "reopen", tab: this.tab, options });
+  }
+
+  /** Reads the file again as last asked, dropping its unsaved changes. */
+  reopenAnyway() {
+    this.send({ type: "reopen", tab: this.tab, options: this.asked, discard: true });
   }
 }

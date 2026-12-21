@@ -190,6 +190,9 @@ pub enum Message {
         tab: u64,
         /// How to read it.
         options: FileOptions,
+        /// Whether the user agreed to drop the tab's unsaved changes.
+        #[serde(default)]
+        discard: bool,
     },
     /// Write `text` into the cell at `column` of the row at `row` among
     /// those shown in tab `tab` (FR-33). Characters the file's encoding
@@ -479,13 +482,15 @@ mod tests {
                     delimiter: Some(';'),
                     ..FileOptions::default()
                 },
+                discard: false,
             })
         );
         assert_eq!(
-            decode(r#"{"type":"reopen","tab":3,"options":{}}"#),
+            decode(r#"{"type":"reopen","tab":3,"options":{},"discard":true}"#),
             Some(Message::Reopen {
                 tab: 3,
                 options: FileOptions::default(),
+                discard: true,
             })
         );
         assert_eq!(

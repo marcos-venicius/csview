@@ -424,6 +424,22 @@
       </div>
     </div>
 
+    <div id="discard" class="modal" hidden>
+      <div class="dialog narrow" role="alertdialog" aria-modal="true" tabindex="-1" aria-labelledby="discard-title" aria-describedby="discard-text">
+        <header>
+          <!-- biome-ignore lint/a11y/useHeadingContent: app.js fills it from the translation files -->
+          <h2 id="discard-title" data-i18n="discard.title"></h2>
+        </header>
+        <p id="discard-text" class="copy-confirm-text" data-i18n="discard.reopen_text"></p>
+        <footer>
+          <span class="buttons">
+            <button id="discard-cancel" class="secondary" type="button" data-close data-i18n="discard.cancel"></button>
+            <button id="discard-confirm" class="primary" type="button" data-i18n="discard.reopen"></button>
+          </span>
+        </footer>
+      </div>
+    </div>
+
     <div id="help" class="modal" hidden>
       <div class="dialog help" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="help-title">
         <header>

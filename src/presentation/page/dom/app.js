@@ -10,6 +10,7 @@ import { cycle } from "../lib/tabs.js";
 import { CellEditor } from "./celleditor.js";
 import { ColumnMenu } from "./columnmenu.js";
 import { CopyConfirm } from "./copyconfirm.js";
+import { DiscardQuestion } from "./discard.js";
 import { FileOptionsPanel } from "./fileoptions.js";
 import { FindBar } from "./findbar.js";
 import { GoToRow } from "./gotorow.js";
@@ -49,6 +50,7 @@ const copyConfirm = new CopyConfirm();
 const editor = new CellEditor(grid, send);
 grid.editor = editor;
 const unheld = new UnheldQuestion(t, send, () => grid.refresh());
+const discard = new DiscardQuestion();
 help.draw(t, shortcutList);
 // Every box that scrolls, by code (dom/scroller.js); a dialog's body reads
 // the keys of the dialog, which has the keyboard while nothing in it does.
@@ -268,7 +270,8 @@ document.addEventListener("keydown", (event) => {
     fileOptions.open ||
     goTo.open ||
     copyConfirm.open ||
-    unheld.open;
+    unheld.open ||
+    discard.open;
   if (copying?.running && keyOf(event) === "Escape" && !modal) {
     event.preventDefault();
     send({ type: "cancel-copy", tab: copying.tab });
@@ -383,6 +386,12 @@ window.csview = {
       unheld.ask(tab, asked);
     } else {
       grid.refresh();
+    }
+  },
+  /** Reading tab `tab`'s file again would drop its unsaved changes. */
+  reopenAsk(tab) {
+    if (tab === shown) {
+      discard.ask(() => fileOptions.reopenAnyway());
     }
   },
   /** A change was undone or made again at `cell`: the active cell goes there. */

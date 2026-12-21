@@ -235,7 +235,11 @@ impl App {
                 theme,
                 files,
             } => self.change_settings(language, theme, files),
-            Message::Reopen { tab, options } => self.reopen(tab, options),
+            Message::Reopen {
+                tab,
+                options,
+                discard,
+            } => self.reopen(tab, options, discard),
             Message::Zoom { tab, change } => self.zoom(tab, change),
             Message::Edit {
                 tab,
@@ -468,8 +472,9 @@ impl App {
     /// Reads tab `tab`'s file again, as `options` says from now on (FR-13 to
     /// FR-15). Its filters, chosen types and place go: the columns may be
     /// others. When the file can no longer be read, the tab keeps it as it
-    /// was and the status bar says why.
-    fn reopen(&mut self, tab: u64, options: FileOptions) {
+    /// was and the status bar says why. Unsaved changes would be lost, so
+    /// the page asks first, and sends it again with `discard` once agreed.
+    fn reopen(&mut self, tab: u64, options: FileOptions, discard: bool) {
         let active = self.tabs.active();
         if active.id() != tab {
             return;
@@ -477,6 +482,10 @@ impl App {
         let Some(sheet) = &active.content else {
             return;
         };
+        if !sheet.may_reread(discard) {
+            self.script(&format!("window.csview.reopenAsk({tab})"));
+            return;
+        }
         let path = sheet.path().to_owned();
         match self.load(path.clone(), options) {
             Ok(sheet) => {

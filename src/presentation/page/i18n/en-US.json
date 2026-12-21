@@ -255,5 +255,9 @@
   "help.contexts": "Where shortcuts work",
   "help.results": "{count} results",
   "help.results_one": "1 result",
-  "help.no_results": "No shortcut for this search."
+  "help.no_results": "No shortcut for this search.",
+  "discard.title": "Discard the changes?",
+  "discard.reopen_text": "Reading the file again with other options drops the changes not saved yet.",
+  "discard.cancel": "Cancel",
+  "discard.reopen": "Discard and reopen"
 }

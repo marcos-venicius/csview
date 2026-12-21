@@ -421,6 +421,13 @@ impl Sheet {
         self.editor.is_modified()
     }
 
+    /// Whether the file may be read again: that drops the changes, so with
+    /// changes only once the user agreed to (`discard`).
+    #[must_use]
+    pub fn may_reread(&self, discard: bool) -> bool {
+        discard || !self.is_modified()
+    }
+
     /// The row of the file at `position` among the rows shown, once known.
     fn file_row(&self, position: usize) -> Option<usize> {
         if let Some(order) = self.sorted.as_ref().and_then(Sorting::order) {
@@ -1868,6 +1875,17 @@ mod tests {
     fn cells(sheet: &Sheet) -> Vec<Vec<String>> {
         filtered_if_any(sheet);
         sheet.rows(0, 100).expect("the rows").cells
+    }
+
+    #[test]
+    fn the_file_is_read_again_over_changes_only_when_they_may_go() {
+        let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n");
+        indexed(&sheet);
+        assert!(sheet.may_reread(false));
+        assert!(sheet.may_reread(true));
+        assert_eq!(sheet.write(0, 1, "Natal", None), Ok(true));
+        assert!(!sheet.may_reread(false));
+        assert!(sheet.may_reread(true));
     }
 
     #[test]

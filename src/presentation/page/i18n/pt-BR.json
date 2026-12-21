@@ -255,5 +255,9 @@
   "help.contexts": "Onde os atalhos funcionam",
   "help.results": "{count} resultados",
   "help.results_one": "1 resultado",
-  "help.no_results": "Nenhum atalho para essa busca."
+  "help.no_results": "Nenhum atalho para essa busca.",
+  "discard.title": "Descartar as alterações?",
+  "discard.reopen_text": "Reabrir o arquivo com outras opções descarta as alterações ainda não salvas.",
+  "discard.cancel": "Cancelar",
+  "discard.reopen": "Descartar e reabrir"
 }
