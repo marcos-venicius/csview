@@ -15,6 +15,7 @@ import {
   topFromThumb,
   visibleColumns,
   visibleRows,
+  wheelPixels,
   wheelRows,
 } from "./viewport.js";
 
@@ -80,6 +81,13 @@ test("wheel deltas in each unit", () => {
   assert.equal(wheelRows(-2, 1, 20, 2), -2);
   assert.equal(wheelRows(1, 2, 20, 2), 20);
   assert.equal(wheelRows(-1, 2, 20, 2), -20);
+});
+
+test("the wheel sideways", () => {
+  assert.equal(wheelPixels(60, 0, 800, 1), 60);
+  assert.equal(wheelPixels(60, 0, 800, 1.5), 40);
+  assert.equal(wheelPixels(-2, 1, 800, 2), -2 * ROW_HEIGHT);
+  assert.equal(wheelPixels(1, 2, 800, 2), 800);
 });
 
 test("column offsets", () => {

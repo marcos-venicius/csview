@@ -554,7 +554,7 @@ kbd {
   display: grid;
   flex: 1;
   grid-template-columns: calc(var(--numbers-width, 64px) * var(--zoom, 1)) minmax(0, 1fr) 12px;
-  grid-template-rows: calc(32px * var(--zoom, 1)) minmax(0, 1fr);
+  grid-template-rows: calc(32px * var(--zoom, 1)) minmax(0, 1fr) auto;
   position: relative;
   min-height: 0;
   font-size: 13px;
@@ -606,8 +606,10 @@ kbd {
 
 #body {
   position: relative;
-  overflow-x: auto;
-  overflow-y: hidden;
+  /* Scrolled by the grid's own bar (#hscroll), never by WebKit's: an
+     element the user can scroll is drawn on a layer of its own, whose text
+     comes out heavier than the rest of the page's. */
+  overflow: hidden;
   outline: none;
 }
 
@@ -768,8 +770,27 @@ kbd {
   background: var(--ws);
 }
 
+/* The horizontal bar, under the body, while the columns are wider than it. */
+#hscroll {
+  position: relative;
+  grid-row: 3;
+  grid-column: 2;
+  height: 12px;
+  border-top: 1px solid var(--edge);
+}
+
+#hthumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 4px;
+  background: var(--ws);
+}
+
 #thumb:hover,
-#thumb.dragging {
+#thumb.dragging,
+#hthumb:hover,
+#hthumb.dragging {
   background: var(--dim);
 }
 

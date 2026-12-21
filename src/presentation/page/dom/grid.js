@@ -40,6 +40,7 @@ import {
   topFromThumb,
   visibleColumns,
   visibleRows,
+  wheelPixels,
   wheelRows,
 } from "../lib/viewport.js";
 import { wheelZoom, zoomText } from "../lib/zoom.js";
@@ -327,9 +328,32 @@ export class Grid {
     const handle = $("thumb");
     handle.style.height = `${bar.size}px`;
     handle.style.top = `${bar.position}px`;
+    this.drawSideways(width, left);
 
     this.updateBars();
     this.reportView();
+  }
+
+  /**
+   * The horizontal bar, shown while the columns, `width` pixels at 100%,
+   * are wider than the body, scrolled `left` pixels.
+   */
+  drawSideways(width, left) {
+    const shown = $("body").clientWidth;
+    const bar = $("hscroll");
+    bar.hidden = width <= shown;
+    if (!bar.hidden) {
+      const sideways = thumb(left, width, shown, bar.clientWidth);
+      const handle = $("hthumb");
+      handle.style.width = `${sideways.size}px`;
+      handle.style.left = `${sideways.position}px`;
+    }
+  }
+
+  /** Scrolls the columns to `left` pixels, at 100%. */
+  scrollSideways(left) {
+    $("body").scrollLeft = left;
+    this.schedule();
   }
 
   /**
@@ -588,10 +612,18 @@ export class Grid {
           }
           return;
         }
-        if (!this.doc || event.shiftKey || Math.abs(event.deltaY) < Math.abs(event.deltaX)) {
+        if (!this.doc) {
           return;
         }
         event.preventDefault();
+        // Shift turns the wheel sideways, as it does in a browser.
+        if (event.shiftKey || Math.abs(event.deltaY) < Math.abs(event.deltaX)) {
+          const delta = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
+          this.scrollSideways(
+            body.scrollLeft + wheelPixels(delta, event.deltaMode, body.clientWidth, this.zoom),
+          );
+          return;
+        }
         this.top += wheelRows(event.deltaY, event.deltaMode, Math.floor(this.visible()), this.zoom);
         this.schedule();
       },
@@ -682,6 +714,31 @@ export class Grid {
       };
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", stop);
+    });
+    const sideways = $("hthumb");
+    sideways.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      sideways.setPointerCapture(event.pointerId);
+      sideways.classList.add("dragging");
+      const start = { x: event.clientX, position: sideways.offsetLeft };
+      const move = (moved) => {
+        const position = start.position + moved.clientX - start.x;
+        this.scrollSideways(
+          topFromThumb(position, this.offsets.at(-1), body.clientWidth, $("hscroll").clientWidth),
+        );
+      };
+      const stop = () => {
+        sideways.classList.remove("dragging");
+        sideways.removeEventListener("pointermove", move);
+        sideways.removeEventListener("pointerup", stop);
+      };
+      sideways.addEventListener("pointermove", move);
+      sideways.addEventListener("pointerup", stop);
+    });
+    $("hscroll").addEventListener("pointerdown", (event) => {
+      const page = body.clientWidth;
+      this.scrollSideways(body.scrollLeft + (event.offsetX < sideways.offsetLeft ? -page : page));
     });
     $("vscroll").addEventListener("pointerdown", (event) => {
       const page = Math.max(1, Math.floor(this.visible()));

@@ -43,7 +43,7 @@ M5a,"Go to row (Ctrl+G) by file row number; a row hidden by the filter goes to t
 M5b,"Range selection: mouse, Shift+arrows, Shift+Space, Ctrl+Space, Ctrl+A, row numbers and headers",FR-43,done,ab6707e
 M5b,Copy as TSV (Ctrl+C),FR-44,done,ab6707e
 M5b,Status bar: count and sum of the selection,FR-56,done,ab6707e
-M5c,"Zoom per tab, remembered per file; a file never opened starts at 100%",FR-57,done,
+M5c,"Zoom per tab, remembered per file; a file never opened starts at 100%",FR-57,done,8286386
 M6,"Edit cells, in the grid and in the edit bar; options list for enum columns","FR-33, FR-34",to do,
 M6,Rename a column title,FR-35,to do,
 M6,"Insert, delete and duplicate rows, also with a filter active","FR-36, FR-37",to do,
