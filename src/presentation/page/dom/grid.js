@@ -3,7 +3,20 @@
 // rowcache, navigation, format), where it is tested; this file only applies
 // them to elements.
 
-import { columnsAt, wholeColumns as columnsTaken, dropAt, moves } from "../lib/columns.js";
+import {
+  columnsAt,
+  wholeColumns as columnsTaken,
+  dropAt,
+  frozenColumn,
+  hiddenColumns,
+  hiddenRuns,
+  MAX_WIDTH,
+  moves,
+  resized,
+  resizedColumns,
+  shownNear,
+  widthsOf,
+} from "../lib/columns.js";
 import { typedStart } from "../lib/editing.js";
 import { ruleFor } from "../lib/filtermenu.js";
 import {
@@ -31,8 +44,8 @@ import {
 import { markOf } from "../lib/sortlist.js";
 import {
   clampTop,
-  columnAt,
   columnOffsets,
+  columnOnScreen,
   ensureColumnVisible,
   ensureVisible,
   ROW_HEIGHT,
@@ -131,6 +144,9 @@ export class Grid {
     this.widthOf = new Map();
     this.offsets = [0];
     this.measured = false;
+    // The column frozen (FR-41), -1 for none, and the columns hidden (FR-42).
+    this.frozen = -1;
+    this.hidden = [];
     this.focusPending = true;
     this.reported = JSON.stringify(view ?? this.view());
   }
@@ -198,10 +214,21 @@ export class Grid {
       this.active = { row: Math.min(this.active.row, last), column: this.active.column };
       this.selection = single(this.active);
     }
-    this.widths = doc.columns.map(
-      (column) => this.widthOf.get(column.key) ?? columnWidth(column.title, []),
+    this.widths = widthsOf(
+      doc.columns,
+      (column) => this.widthOf.get(column.key) ?? columnWidth(column, []),
     );
     this.offsets = columnOffsets(this.widths);
+    this.frozen = frozenColumn(doc.columns, doc.frozen);
+    this.hidden = hiddenColumns(doc.columns);
+    // The active cell leaves a column hidden for the nearest shown.
+    if (doc.columns[this.active.column]?.hidden) {
+      const column = shownNear(doc.columns, this.active.column);
+      if (column >= 0) {
+        this.active = { row: this.active.row, column };
+        this.selection = single(this.active);
+      }
+    }
     $("start").hidden = true;
     $("editbar").hidden = false;
     $("grid").hidden = false;
@@ -226,15 +253,16 @@ export class Grid {
     this.cache.store(first, rows, numbers, found);
     if (first === 0 && !this.measured && this.doc) {
       this.measured = true;
-      this.widths = this.doc.columns.map((column, index) =>
-        columnWidth(
-          column.title,
-          rows.map((row) => row[index] ?? ""),
-        ),
-      );
       this.doc.columns.forEach((column, index) => {
-        this.widthOf.set(column.key, this.widths[index]);
+        this.widthOf.set(
+          column.key,
+          columnWidth(
+            column,
+            rows.map((row) => row[index] ?? ""),
+          ),
+        );
       });
+      this.widths = widthsOf(this.doc.columns, (column) => this.widthOf.get(column.key));
       this.offsets = columnOffsets(this.widths);
     }
     this.schedule();
@@ -302,7 +330,7 @@ export class Grid {
     header.style.width = `${width}px`;
     header.style.transform = `translateX(${-left}px)`;
     header.replaceChildren(
-      ...this.columnsShown(shown, (index) => {
+      ...this.columnsShown(shown, left, (index) => {
         const title = this.title(index);
         title.classList.toggle(
           "selected",
@@ -310,6 +338,7 @@ export class Grid {
         );
         return title;
       }),
+      ...this.unhideArrows(),
     );
 
     const lines = [];
@@ -321,7 +350,7 @@ export class Grid {
       line.style.top = `${i * ROW_HEIGHT}px`;
       line.style.width = `${width}px`;
       line.append(
-        ...this.columnsShown(shown, (column) => {
+        ...this.columnsShown(shown, left, (column) => {
           const cell = element("cell", values ? cellText(values[column] ?? "") : "");
           cell.dataset.row = index;
           cell.dataset.column = column;
@@ -422,7 +451,7 @@ export class Grid {
     button.setAttribute("aria-label", action);
     button.append($("filter-icon").content.firstElementChild.cloneNode(true));
     button.addEventListener("click", () => this.openMenu(index, node));
-    node.append(button);
+    node.append(button, element("resize"));
     return node;
   }
 
@@ -436,15 +465,91 @@ export class Grid {
     this.openMenu(column, header);
   }
 
-  columnsShown(shown, make) {
+  /**
+   * The nodes `make` makes for the columns `shown`, those hidden left out,
+   * with the column frozen last, over the others at the grid's left edge
+   * scrolled `left` pixels (FR-41).
+   */
+  columnsShown(shown, left, make) {
     const nodes = [];
     for (let column = shown.first; column < shown.end; column += 1) {
-      const node = make(column);
-      node.style.left = `${this.offsets[column]}px`;
-      node.style.width = `${this.widths[column]}px`;
+      if (column !== this.frozen && this.widths[column] > 0) {
+        const node = make(column);
+        node.style.left = `${this.offsets[column]}px`;
+        node.style.width = `${this.widths[column]}px`;
+        nodes.push(node);
+      }
+    }
+    if (this.frozen >= 0) {
+      const node = make(this.frozen);
+      node.classList.add("frozen");
+      node.style.left = `${Math.max(this.offsets[this.frozen], left)}px`;
+      node.style.width = `${this.widths[this.frozen]}px`;
       nodes.push(node);
     }
     return nodes;
+  }
+
+  /**
+   * The arrows on the border next to each run of columns hidden, which show
+   * them again (FR-42).
+   */
+  unhideArrows() {
+    return hiddenRuns(this.doc.columns).map((run) => {
+      const arrow = document.createElement("button");
+      arrow.type = "button";
+      // Both ways on a border between two columns shown; at the grid's
+      // start or end, one arrow, toward the columns hidden.
+      const place = run.before === null ? "end" : run.first === 0 ? "start" : "between";
+      arrow.className = `unhide ${place}`;
+      const border = run.before === null ? this.offsets[run.after + 1] : this.offsets[run.before];
+      arrow.style.left = `${border}px`;
+      const label = this.t("columns.show_hidden");
+      arrow.title = label;
+      arrow.setAttribute("aria-label", label);
+      arrow.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.button === 0) {
+          this.send({ type: "show-columns", tab: this.tab, first: run.first, count: run.count });
+        }
+      });
+      return arrow;
+    });
+  }
+
+  /**
+   * Sets the widths of columns (FR-40), each `[column, width]`: shown at
+   * once, and kept by Rust, which tells them back.
+   */
+  setWidths(widths) {
+    for (const [column, width] of widths) {
+      this.doc.columns[column].width = width;
+      this.widths[column] = width;
+    }
+    this.offsets = columnOffsets(this.widths);
+    this.send({ type: "widths", tab: this.tab, widths });
+    this.schedule();
+  }
+
+  /** Fits each of `columns` to its title and the values on screen (FR-40). */
+  fit(columns) {
+    const first = Math.max(Math.floor(this.top), 0);
+    const end = Math.min(first + Math.ceil(this.visible()) + 1, this.total);
+    this.setWidths(
+      columns.map((column) => {
+        const values = [];
+        for (let row = first; row < end; row += 1) {
+          values.push(this.values(row)?.[column] ?? "");
+        }
+        return [column, columnWidth(this.doc.columns[column], values, MAX_WIDTH)];
+      }),
+    );
+  }
+
+  /** The columns a border of `column` pressed resizes (FR-40). */
+  resizing(column) {
+    return resizedColumns(this.doc.columns, this.selected(), this.selection.whole, column);
   }
 
   /** The cells of the row at `index` among those shown, once they came. */
@@ -509,6 +614,7 @@ export class Grid {
       cell.column,
       body.scrollLeft,
       body.clientWidth,
+      this.frozen,
     );
     this.schedule();
   }
@@ -519,6 +625,7 @@ export class Grid {
       rows: this.total,
       columns: this.doc?.columns.length ?? 0,
       pageRows: Math.max(1, Math.floor(this.visible())),
+      hidden: this.hidden,
     };
   }
 
@@ -630,9 +737,23 @@ export class Grid {
       this.dragMove(x);
       return;
     }
+    if (this.drag.kind === "resize") {
+      this.drag.width = resized(this.drag.start, x - this.drag.from, this.zoom);
+      for (const column of this.drag.columns) {
+        this.widths[column] = this.drag.width;
+      }
+      this.offsets = columnOffsets(this.widths);
+      this.schedule();
+      return;
+    }
     const body = $("body").getBoundingClientRect();
     const row = rowAt(this.top, (y - body.top) / this.zoom, this.total);
-    const column = columnAt(this.offsets, (x - body.left) / this.zoom + $("body").scrollLeft);
+    const column = columnOnScreen(
+      this.offsets,
+      (x - body.left) / this.zoom,
+      $("body").scrollLeft,
+      this.frozen,
+    );
     const end = {
       row: this.drag.kind === "columns" ? this.selection.end.row : row,
       column: this.drag.kind === "rows" ? this.selection.end.column : column,
@@ -669,6 +790,9 @@ export class Grid {
     }
     const body = $("body");
     const edges = body.getBoundingClientRect();
+    if (this.drag.kind === "resize") {
+      return;
+    }
     const sideways = this.drag.kind === "columns" || this.drag.kind === "move";
     if (!sideways && (y < edges.top || y > edges.bottom)) {
       this.top += y < edges.top ? -1 : 1;
@@ -689,6 +813,9 @@ export class Grid {
     clearInterval(this.drag.timer);
     const drag = this.drag;
     this.drag = null;
+    if (drag.kind === "resize" && drag.width !== null) {
+      this.setWidths(drag.columns.map((column) => [column, drag.width]));
+    }
     if (drag.kind !== "move") {
       return;
     }
@@ -767,6 +894,27 @@ export class Grid {
     });
     $("header-inner").addEventListener("mousedown", (event) => {
       const title = event.target.closest(".title");
+      // A title's right border resizes its column, or the whole columns
+      // selected with it; a double click fits them (FR-40).
+      if (title && event.target.closest(".resize") && event.button === 0 && this.doc) {
+        event.preventDefault();
+        const column = Number(title.dataset.column);
+        const columns = this.resizing(column);
+        if (event.detail === 2) {
+          this.release();
+          this.fit(columns);
+        } else {
+          this.drag = {
+            kind: "resize",
+            columns,
+            start: this.widths[column],
+            from: event.clientX,
+            width: null,
+            timer: null,
+          };
+        }
+        return;
+      }
       if (title && !event.target.closest(".menu-button") && event.button === 0 && this.doc) {
         event.preventDefault();
         // A title of the whole columns selected drags them (FR-39).

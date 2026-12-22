@@ -19,10 +19,29 @@ export function cellText(value) {
 export const MIN_WIDTH = 64;
 export const MAX_WIDTH = 360;
 
-/** A column's starting width, from its title and some of its values. */
-export function columnWidth(title, values) {
-  const longest = Math.max(title.length * 1.1, ...values.map((value) => cellText(value).length));
-  return Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, longest * 7.4 + 20)));
+/** What a title holds besides its text, in pixels: padding, border, the menu button. */
+const TITLE_AROUND = 8 + 4 + 1 + 22 + 4;
+
+/**
+ * Pixels per character of a title, in bold: words measured in the app take
+ * 6.5 to 8.7, so this leaves room for all but runs of the widest letters.
+ */
+const TITLE_CHARACTER = 9;
+
+/** The icon of fixed options before a title, and its gap. */
+const OPTIONS_ICON = 13 + 4;
+
+/**
+ * A column's starting width, from its title, with its menu button and its
+ * icon of fixed options, and some of its values, at most `most` pixels: a
+ * column fitted to its values (FR-40) may be wider.
+ * @param {{title: string, options?: string[] | null}} column
+ */
+export function columnWidth(column, values, most = MAX_WIDTH) {
+  const title =
+    column.title.length * TITLE_CHARACTER + TITLE_AROUND + (column.options ? OPTIONS_ICON : 0);
+  const longest = Math.max(0, ...values.map((value) => cellText(value).length));
+  return Math.round(Math.min(most, Math.max(MIN_WIDTH, title, longest * 7.4 + 20)));
 }
 
 /** A number in the interface language's style (1.234 in pt-BR). */

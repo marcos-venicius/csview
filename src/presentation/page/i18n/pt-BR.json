@@ -322,5 +322,12 @@
   "titlemenu.duplicate_columns": "Duplicar {count} colunas",
   "titlemenu.duplicate_columns_one": "Duplicar coluna",
   "titlemenu.delete_columns": "Excluir {count} colunas",
-  "titlemenu.delete_columns_one": "Excluir coluna"
+  "titlemenu.delete_columns_one": "Excluir coluna",
+  "columns.last_shown": "Pelo menos uma coluna fica visível",
+  "titlemenu.hide_columns_one": "Ocultar coluna",
+  "titlemenu.hide_columns": "Ocultar {count} colunas",
+  "titlemenu.unhide_columns": "Reexibir colunas",
+  "titlemenu.freeze": "Congelar primeira coluna",
+  "titlemenu.unfreeze": "Descongelar primeira coluna",
+  "columns.show_hidden": "Mostrar colunas ocultas"
 }

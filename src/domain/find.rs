@@ -1,6 +1,8 @@
 //! Find (FR-31): which cells hold what the user looks for, and the way from
 //! one match to the next, cell by cell, in the order the rows are shown.
 
+use std::sync::Arc;
+
 use super::dialect::Encoding;
 use super::filter::{CellTest, FilterError, Rule, TextTest};
 
@@ -22,6 +24,8 @@ pub struct Finder {
     raw: CellTest,
     /// For cells already decoded.
     decoded: CellTest,
+    /// The columns not looked in, hidden (FR-42), in order.
+    hidden: Arc<[usize]>,
 }
 
 impl Finder {
@@ -50,9 +54,24 @@ impl Finder {
         let made = CellTest::new(rule.clone(), encoding)
             .and_then(|test| Ok((test, CellTest::new(rule, Encoding::Utf8 { bom: false })?)));
         match made {
-            Ok((raw, decoded)) => Ok(Some(Self { raw, decoded })),
+            Ok((raw, decoded)) => Ok(Some(Self {
+                raw,
+                decoded,
+                hidden: Arc::default(),
+            })),
             Err(FilterError::Regex { reason, .. }) => Err(reason),
         }
+    }
+
+    /// The same, not looking in the columns `hidden`, in order (FR-42).
+    #[must_use]
+    pub fn hiding(self, hidden: Arc<[usize]>) -> Self {
+        Self { hidden, ..self }
+    }
+
+    /// Whether the column `column` is looked in.
+    fn looks_in(&self, column: usize) -> bool {
+        self.hidden.binary_search(&column).is_err()
     }
 
     /// The columns, from 0, whose cells in `cells` hold a match.
@@ -60,7 +79,7 @@ impl Finder {
         cells
             .into_iter()
             .enumerate()
-            .filter(|(_, cell)| self.raw.passes(cell))
+            .filter(|&(column, cell)| self.looks_in(column) && self.raw.passes(cell))
             .map(|(column, _)| column)
             .collect()
     }
@@ -71,7 +90,7 @@ impl Finder {
         cells
             .into_iter()
             .enumerate()
-            .filter(|(_, cell)| self.decoded.passes(cell.as_bytes()))
+            .filter(|&(column, cell)| self.looks_in(column) && self.decoded.passes(cell.as_bytes()))
             .map(|(column, _)| column)
             .collect()
     }
@@ -250,6 +269,16 @@ mod tests {
         let finder = Finder::new(query, Encoding::Windows1252).unwrap().unwrap();
         assert_eq!(finder.columns([b"a".as_slice(), b"\xe7a"]), [1]);
         assert_eq!(finder.columns_in(["ça", "a", "ç"]), [0, 2]);
+        let hiding = finder.hiding(Arc::from([0, 3]));
+        assert_eq!(
+            hiding.columns_in(["ça", "ç", "ç", "ç"]),
+            [1, 2],
+            "not in the hidden"
+        );
+        assert_eq!(
+            hiding.columns([b"\xe7".as_slice(), b"\xe7", b"a", b"\xe7"]),
+            [1]
+        );
     }
 
     #[test]

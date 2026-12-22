@@ -60,9 +60,10 @@ M6c,Cut (Ctrl+X) and paste a block of cells (Ctrl+V),FR-44,done,f2eeb99
 M6d,Changes on disk while open; reload with Ctrl+R,"FR-52, FR-53",done,bdacb6f
 M7a,"Insert, delete, rename and duplicate columns",FR-38,done,6915dbc
 M7a,Reorder columns by dragging the header,FR-39,done,6915dbc
-M7b,Resize columns; double-click fits the content,FR-40,to do,
-M7b,Freeze the first row and the first column,FR-41,to do,
-M7b,Hide and unhide columns,FR-42,to do,
+M7b,Resize columns; double-click fits the content,FR-40,done,
+M7b,Freeze the first row and the first column,FR-41,done,
+M7b,Hide and unhide columns,FR-42,done,
+M7b,No system context menu: a right click opens only csview's own menus,FR-67,done,
 M8,"Dropdowns of the app's own, in its style, replacing every native select",FR-66,to do,
 M9,"New file: Ctrl+N, menu and start screen; Untitled tab, Save as on first save","FR-03, FR-65",to do,
 M10,"Project website, like mark's: features, examples and screenshots of the app",FR-70,to do,

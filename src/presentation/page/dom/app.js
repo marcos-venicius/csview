@@ -3,7 +3,7 @@
 // be decided without the DOM lives in ../lib/, where it is tested.
 
 import { cellMenu } from "../lib/cellmenu.js";
-import { titleMenu, wholeColumns } from "../lib/columns.js";
+import { canHide, titleMenu, wholeColumns } from "../lib/columns.js";
 import { fileSize, numberFormat } from "../lib/format.js";
 import { translator } from "../lib/i18n.js";
 import { keyOf, matches, tooltip } from "../lib/keys.js";
@@ -58,6 +58,10 @@ grid.editor = editor;
 const unheld = new UnheldQuestion(t, send, () => grid.refresh());
 const titles = new TitleEditor(t, send);
 const contextMenu = new CellMenu();
+// The system's menu (reload, inspect…) never opens: a right click opens
+// only the menus csview has on purpose, in the grid and the tabs, which
+// handle it before it gets here (FR-67).
+document.addEventListener("contextmenu", (event) => event.preventDefault());
 /** Does `action` of a menu: the item had the keyboard, the grid takes it back. */
 function fromMenu(action) {
   document.getElementById("body").focus();
@@ -124,11 +128,23 @@ function changeColumns(type, first, count, more = {}) {
 grid.titleMenu = (x, y, columns) => {
   const locked = grid.doc.edits.lock !== "open";
   const { first, count } = columns;
-  const items = titleMenu(t, count, grid.count(count), locked, Boolean(grid.doc.header), shortcuts);
+  const look = {
+    hidden: grid.doc.columns.some((column) => column.hidden),
+    frozen: grid.doc.frozen,
+    hideable: canHide(grid.doc.columns, first, count),
+  };
+  const titled = Boolean(grid.doc.header);
+  const items = titleMenu(t, count, grid.count(count), locked, titled, shortcuts, look);
   contextMenu.show(x, y, items, (action) =>
     fromMenu(() => {
       if (action === "rename") {
         renameTitle(first);
+      } else if (action === "hide_columns") {
+        send({ type: "hide-columns", tab: shown, first, count });
+      } else if (action === "unhide_columns") {
+        send({ type: "show-columns", tab: shown });
+      } else if (action === "freeze") {
+        send({ type: "freeze", tab: shown, frozen: !look.frozen });
       } else if (action === "insert_columns_right") {
         changeColumns("insert-columns", first, count, { right: true });
       } else {

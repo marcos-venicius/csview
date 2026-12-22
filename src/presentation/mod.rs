@@ -5,6 +5,7 @@
 pub mod choices;
 pub mod cli;
 pub mod clipboard;
+pub mod columnview;
 pub mod drop;
 pub mod filters;
 pub mod finds;

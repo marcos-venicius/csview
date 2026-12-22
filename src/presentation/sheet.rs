@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::choices::{self, TypeChoice};
+use super::columnview::ColumnView;
 use super::filters::{self, FilterRequest, Problem};
 use super::finds::FindRequest;
 use super::ipc::View;
@@ -138,6 +139,9 @@ pub struct Sheet {
     saving: Option<Saving>,
     /// What is told of the file's changes on disk (FR-52).
     watch: Watch,
+    /// The widths, hidden columns and frozen column the user set (FR-40
+    /// to FR-42).
+    columns: ColumnView,
     /// How far the save had got when the page was last told.
     save_told: Option<SelectionProgress>,
     /// Whether the file cannot be changed (FR-47): the command line said
@@ -180,6 +184,7 @@ struct Sent {
     edited: u64,
     lock: Lock,
     disk: Disk,
+    columns: u64,
 }
 
 /// Rows for the grid: their cells, and their numbers in the file (from 0)
@@ -233,6 +238,7 @@ impl Sheet {
             edited: 0,
             saving: None,
             watch: Watch::default(),
+            columns: ColumnView::default(),
             save_told: None,
             readonly: false,
         }
@@ -318,6 +324,7 @@ impl Sheet {
             edited: self.edited,
             lock: self.lock(),
             disk: self.watch.shown(),
+            columns: self.columns.revision(),
         };
         if self.sent == Some(sent) {
             return None;
@@ -332,8 +339,16 @@ impl Sheet {
                 .map(|position| edits.key(position))
                 .collect()
         });
+        let looks: Vec<(Option<u32>, bool)> = (0..sent.progress.columns)
+            .map(|position| {
+                let key = edits.key(position);
+                (self.columns.width(key), self.columns.is_hidden(key))
+            })
+            .collect();
         Some(view::document(&Description {
             keys: keys.as_deref(),
+            looks: &looks,
+            frozen: self.columns.frozen(),
             // The encoding it is to be saved in, once a cell needed UTF-8.
             dialect: self.save_dialect(),
             header: header.as_deref(),
@@ -460,7 +475,8 @@ impl Sheet {
         let Some(finder) = &self.finder else {
             return;
         };
-        self.finding = Some(self.document.find(self.shown(), finder.clone()));
+        let finder = finder.clone().hiding(self.hidden().into());
+        self.finding = Some(self.document.find(self.shown(), finder));
     }
 
     /// The match `step` goes to from `from`, once the search is done.
@@ -522,9 +538,10 @@ impl Sheet {
     /// The file's columns, and the fields of a row with every column of
     /// the header, once every row is known: columns cannot change before.
     fn base(&self) -> Option<(usize, usize)> {
-        let columns = self.file_columns();
-        let full = self.document.header().map_or(columns, <[String]>::len);
-        self.document.progress().complete.then_some((columns, full))
+        base(
+            &self.document.progress(),
+            self.document.header().map(<[String]>::len),
+        )
     }
 
     /// The column titles, as the user renamed them (FR-35), when the file
@@ -538,6 +555,7 @@ impl Sheet {
     /// The rows shown, as a background job walks them.
     fn shown(&self) -> Shown {
         Shown {
+            hidden: self.hidden().into(),
             matcher: self.matcher.clone(),
             order: self.sorted.as_ref().and_then(Sorting::shared_order),
             overlay: self.overlay(),
@@ -636,6 +654,10 @@ impl Sheet {
         let language = from.language;
         self.view = from.view;
         self.zoom = from.zoom;
+        // Read again, the file has its columns in the order they had: each
+        // one's key is where it was.
+        let edits = from.editor.edits();
+        self.columns = from.columns.carried(|key| edits.position(key));
         self.language = language;
         self.choices = from.choices;
         self.revision += 1;
@@ -797,6 +819,71 @@ impl Sheet {
         self.arrange(|editor, base| editor.move_columns(&positions, to, base))
     }
 
+    /// The key of each column, in order.
+    fn keys(&self) -> Vec<usize> {
+        let edits = self.editor.edits();
+        (0..self.progress().columns)
+            .map(|position| edits.key(position))
+            .collect()
+    }
+
+    /// The positions of the columns hidden, in order (FR-42).
+    fn hidden(&self) -> Vec<usize> {
+        self.columns.hidden(&self.keys())
+    }
+
+    /// The columns of `columns` that are shown, in order.
+    fn shown_columns(&self, columns: std::ops::Range<usize>) -> Vec<usize> {
+        let hidden = self.hidden();
+        columns
+            .filter(|column| hidden.binary_search(column).is_err())
+            .collect()
+    }
+
+    /// Hides the `count` columns from `first` (FR-42), and says whether it
+    /// did: not when that would leave no column shown.
+    pub fn hide_columns(&mut self, first: usize, count: usize) -> bool {
+        let hidden = self.columns.hide(&self.keys(), first, count);
+        if hidden {
+            self.columns_shown();
+        }
+        hidden
+    }
+
+    /// Shows the `count` columns from `first` again, or every column with
+    /// `None` (FR-42).
+    pub fn show_columns(&mut self, columns: Option<(usize, usize)>) {
+        match columns {
+            Some((first, count)) => self.columns.show(&self.keys(), first, count),
+            None => self.columns.show_all(),
+        }
+        self.columns_shown();
+    }
+
+    /// Sets the width of each column of `widths`, by position (FR-40).
+    pub fn set_widths(&mut self, widths: &[(usize, u32)]) {
+        self.columns.set_widths(&self.keys(), widths);
+    }
+
+    /// Freezes the first column, or lets it go (FR-41).
+    pub fn freeze(&mut self, frozen: bool) {
+        self.columns.freeze(frozen);
+    }
+
+    /// The columns shown changed: a search, a count or a copy of the
+    /// selection leaves out the hidden ones from now on.
+    fn columns_shown(&mut self) {
+        if self.finder.is_some() {
+            self.start_find();
+        }
+        if let Some(measure) = &self.measure {
+            let (id, range, language) = (measure.id, measure.range, measure.language);
+            let numbers = measure.numbers.clone();
+            self.measure_told = None;
+            self.measure = Some(self.measuring(id, range, numbers, language));
+        }
+    }
+
     /// Changes the columns as `change` does, once they can change, and
     /// carries what follows them along.
     fn arrange(
@@ -923,7 +1010,12 @@ impl Sheet {
             return Ok(Outcome::Done);
         }
         let columns = self.progress().columns;
-        let selected_columns = range.last_column - range.first_column + 1;
+        // The columns pasted into: those shown from the first selected on,
+        // the hidden ones left out as the rows a filter hides are (FR-42).
+        let targets = self.shown_columns(range.first_column..columns);
+        let selected_columns = self
+            .shown_columns(range.first_column..range.last_column + 1)
+            .len();
         // With no row shown, the paste adds its rows at the end.
         let selected_rows = if self.nothing_shown() {
             Some(height)
@@ -946,7 +1038,8 @@ impl Sheet {
         if rows.saturating_mul(width_pasted) > MOST_PASTED {
             return Ok(Outcome::TooMany);
         }
-        let kept = width_pasted.min(columns.saturating_sub(range.first_column));
+        let kept = width_pasted.min(targets.len());
+        let targets = &targets[..kept];
         let text_at = |row: usize, column: usize| {
             block[row % height]
                 .get(column % width)
@@ -962,20 +1055,24 @@ impl Sheet {
             .enumerate()
             .flat_map(|(row, &position)| {
                 let key = layout.key(position);
-                (0..kept)
-                    .map(move |column| (key, range.first_column + column, text_at(row, column)))
+                targets
+                    .iter()
+                    .enumerate()
+                    .map(move |(column, &target)| (key, target, text_at(row, column)))
             })
             .collect();
         let added = if positions.len() < rows {
             let (Some(place), true) = (self.shown_count(), self.progress().complete) else {
                 return Ok(Outcome::NotNow);
             };
+            let reach = targets.last().map_or(0, |last| last + 1);
             let added: Vec<Vec<String>> = (positions.len()..rows)
                 .map(|row| {
-                    (0..range.first_column + kept)
+                    (0..reach)
                         .map(|column| {
-                            column
-                                .checked_sub(range.first_column)
+                            targets
+                                .iter()
+                                .position(|&target| target == column)
                                 .map_or_else(String::new, |column| text_at(row, column))
                         })
                         .collect()
@@ -1009,9 +1106,9 @@ impl Sheet {
             return Ok(Outcome::NotNow);
         };
         let end = (range.last_column + 1).min(columns);
-        if range.first_column < end {
-            self.editor
-                .fill(rows, range.first_column..end, text, unheld)?;
+        let shown = self.shown_columns(range.first_column..end);
+        if !shown.is_empty() {
+            self.editor.fill(rows, shown, text, unheld)?;
             self.changed();
         }
         Ok(if range.last_column + 1 > columns {
@@ -1030,9 +1127,11 @@ impl Sheet {
         let Some(rows) = self.mask(range) else {
             return false;
         };
-        self.editor
-            .clear(rows, range.first_column..range.last_column + 1);
-        self.changed();
+        let shown = self.shown_columns(range.first_column..range.last_column + 1);
+        if !shown.is_empty() {
+            self.editor.clear(rows, shown);
+            self.changed();
+        }
         true
     }
 
@@ -1235,6 +1334,7 @@ impl Sheet {
     fn measuring(&self, id: u64, range: Range, numbers: Numbers, language: Language) -> Measure {
         let state = match self.rows_at_once(&range) {
             Some(rows) => {
+                let hidden = self.hidden();
                 let mut tally = Tally::default();
                 for row in &rows.cells {
                     tally_row(
@@ -1242,6 +1342,7 @@ impl Sheet {
                         row.iter().map(String::as_bytes),
                         &range,
                         &numbers,
+                        &hidden,
                     );
                 }
                 Measured::Done(tally)
@@ -1303,9 +1404,10 @@ impl Sheet {
     pub fn copy(&mut self, range: Range) -> Option<Copied> {
         self.cancel_copy();
         if let Some(rows) = self.rows_at_once(&range) {
+            let hidden = self.hidden();
             let mut tsv = Tsv::default();
             for row in &rows.cells {
-                tsv.push_row(cells_in(row, &range));
+                tsv.push_row(cells_in(row, &range, &hidden));
             }
             let rows = tsv.rows();
             return Some((tsv.into_text(), rows));
@@ -1593,6 +1695,16 @@ impl Sheet {
 /// `rows` as runs of consecutive rows: (first row, count).
 /// The rows `first` to `first + count` of a file indexed as far as
 /// `progress` says, fewer at its end: `None` while some are not indexed yet.
+/// A file's columns, as far as `progress` says, and the fields of a row with
+/// every column of its header of `header` titles, if it has one: once every
+/// row is known, as columns cannot change before.
+fn base(progress: &Progress, header: Option<usize>) -> Option<(usize, usize)> {
+    let columns = progress.columns.max(header.unwrap_or(0));
+    progress
+        .complete
+        .then_some((columns, header.unwrap_or(columns)))
+}
+
 fn known(progress: &Progress, first: usize, count: usize) -> Option<std::ops::Range<usize>> {
     let end = first.saturating_add(count);
     if !progress.complete && end > progress.rows {
@@ -1736,6 +1848,7 @@ mod tests {
             edited: sheet.edited,
             lock: sheet.lock(),
             disk: sheet.watch.shown(),
+            columns: sheet.columns.revision(),
         };
         change(&mut sent);
         sent
@@ -3138,6 +3251,33 @@ mod tests {
     }
 
     #[test]
+    fn columns_are_known_once_every_row_is() {
+        let mut progress = Progress {
+            bytes_scanned: 0,
+            bytes_total: 0,
+            rows: 10,
+            complete: false,
+            columns: 4,
+            ragged_rows: 0,
+            profile_scanned: 0,
+            profile_complete: false,
+        };
+        assert_eq!(base(&progress, Some(3)), None, "a longer row may come");
+        progress.complete = true;
+        assert_eq!(base(&progress, Some(3)), Some((4, 3)));
+        assert_eq!(
+            base(&progress, Some(6)),
+            Some((6, 6)),
+            "a header longer than any row"
+        );
+        assert_eq!(
+            base(&progress, None),
+            Some((4, 4)),
+            "no header: the longest row"
+        );
+    }
+
+    #[test]
     fn rows_are_known_once_indexed() {
         let mut progress = Progress {
             bytes_scanned: 0,
@@ -3178,12 +3318,8 @@ mod tests {
 
     #[test]
     fn columns_change_once_every_row_is_known_in_a_file_that_can_change() {
+        // Before every row is known, see `columns_are_known_once_every_row_is`.
         let mut sheet = sheet("a.csv", b"id,n\n1,2\n");
-        assert_eq!(
-            sheet.insert_columns(0, 1, false),
-            Outcome::NotNow,
-            "not indexed yet"
-        );
         indexed(&sheet);
         sheet.readonly = true;
         assert_eq!(sheet.insert_columns(0, 1, false), Outcome::NotNow);
@@ -3337,6 +3473,132 @@ mod tests {
         assert_eq!(sheet.redo(), None);
         assert_eq!(sheet.redo(), Some((1, Some(0))));
         assert_eq!(rows_of(&sheet), ["a", "B"]);
+    }
+
+    /// The width and whether hidden of every column, as the page is told.
+    fn looks(sheet: &mut Sheet) -> Vec<(Value, Value)> {
+        sheet.forget_sent();
+        let description = sheet.update().unwrap();
+        description["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|column| (column["width"].clone(), column["hidden"].clone()))
+            .collect()
+    }
+
+    #[test]
+    fn columns_hidden_follow_their_columns_and_one_stays_shown() {
+        let mut sheet = sheet("a.csv", b"a,b,c\n1,2,3\n");
+        indexed(&sheet);
+        sheet.update();
+        assert!(sheet.hide_columns(1, 1));
+        assert!(sheet.update().is_some(), "the page hears of it");
+        let shown = |hidden: bool| (Value::Null, json!(hidden));
+        assert_eq!(looks(&mut sheet), [shown(false), shown(true), shown(false)]);
+        assert!(!sheet.hide_columns(0, 3), "not every column");
+        assert!(sheet.hide_columns(0, 1));
+        assert!(!sheet.hide_columns(2, 1), "not the last one shown");
+        sheet.show_columns(Some((0, 1)));
+        assert_eq!(looks(&mut sheet), [shown(false), shown(true), shown(false)]);
+        assert!(!sheet.is_modified(), "hiding changes nothing in the file");
+        sheet.move_columns(1, 1, 3);
+        assert_eq!(looks(&mut sheet), [shown(false), shown(false), shown(true)]);
+        sheet.show_columns(None);
+        assert_eq!(
+            looks(&mut sheet),
+            [shown(false), shown(false), shown(false)]
+        );
+    }
+
+    #[test]
+    fn widths_and_freezing_are_told_and_carried_over() {
+        let bytes = b"a,b,c\n1,2,3\n";
+        let mut before = sheet("a.csv", bytes);
+        indexed(&before);
+        before.set_widths(&[(0, 150), (2, 5)]);
+        before.freeze(true);
+        before.hide_columns(1, 1);
+        assert!(!before.is_modified(), "only the view");
+        assert_eq!(
+            looks(&mut before),
+            [
+                (json!(150), json!(false)),
+                (Value::Null, json!(true)),
+                (json!(24), json!(false)),
+            ]
+        );
+        assert_eq!(before.update(), None);
+        before.forget_sent();
+        assert_eq!(before.update().unwrap()["frozen"], true);
+        // Saved with the first column moved last, and read again.
+        before.move_columns(0, 1, 3);
+        let mut after = sheet("a.csv", b"b,c,a\n2,3,1\n");
+        indexed(&after);
+        after.carry_over(before);
+        assert_eq!(
+            looks(&mut after),
+            [
+                (Value::Null, json!(true)),
+                (json!(24), json!(false)),
+                (json!(150), json!(false)),
+            ]
+        );
+        after.forget_sent();
+        assert_eq!(after.update().unwrap()["frozen"], true);
+        after.freeze(false);
+        after.forget_sent();
+        assert_eq!(after.update().unwrap()["frozen"], false);
+    }
+
+    #[test]
+    fn hidden_columns_are_left_out_of_find_copy_count_paste_and_clear() {
+        let mut sheet = sheet("a.csv", b"a,b,c\n1,2,3\n4,5,6\n");
+        indexed(&sheet);
+        // A search and a count already made are made again without it.
+        sheet.find(Some(looking_for("2", false))).unwrap();
+        assert_eq!(searched(&mut sheet)["find"]["total"], 1);
+        sheet.select(7, Some(block((0, Some(1)), (0, 2))), Language::EnUs);
+        assert_eq!(measured(&mut sheet)["count"], 6);
+        sheet.hide_columns(1, 1);
+        assert_eq!(searched(&mut sheet)["find"]["total"], 0);
+        assert_eq!(measured(&mut sheet)["count"], 4);
+        sheet.show_columns(None);
+        assert_eq!(searched(&mut sheet)["find"]["total"], 1);
+        assert_eq!(measured(&mut sheet)["count"], 6);
+        sheet.hide_columns(1, 1);
+        sheet.find(Some(looking_for("2", false))).unwrap();
+        assert_eq!(
+            searched(&mut sheet)["find"]["total"],
+            0,
+            "not in the hidden column"
+        );
+        sheet.find(Some(looking_for("3", false))).unwrap();
+        assert_eq!(searched(&mut sheet)["find"]["total"], 1);
+        let all = block((0, Some(1)), (0, 2));
+        assert_eq!(sheet.copy(all), Some(("1\t3\n4\t6".to_owned(), 2)));
+        sheet.select(1, Some(all), Language::EnUs);
+        assert_eq!(measured(&mut sheet)["count"], 4);
+        assert_eq!(
+            sheet.paste(&block((0, Some(0)), (0, 0)), "x\ty", None),
+            Ok(Outcome::Done)
+        );
+        assert_eq!(cells(&sheet)[0], ["x", "2", "y"]);
+        assert_eq!(sheet.paste(&all, "z", None), Ok(Outcome::Done));
+        assert_eq!(cells(&sheet), [["z", "2", "z"], ["z", "5", "z"]]);
+        assert!(sheet.clear(&all));
+        assert_eq!(cells(&sheet), [["", "2", ""], ["", "5", ""]]);
+        // Pasted past the last row, the rows added skip it too.
+        let below = block((1, Some(1)), (0, 0));
+        assert_eq!(sheet.paste(&below, "p\tq\nr\ts", None), Ok(Outcome::Done));
+        assert_eq!(cells(&sheet)[1], ["p", "5", "q"]);
+        assert_eq!(cells(&sheet)[2], ["r", "", "s"]);
+        // Past the last column shown, columns are left out.
+        assert_eq!(
+            sheet.paste(&block((0, Some(0)), (2, 2)), "k\tl", None),
+            Ok(Outcome::ColumnsLeftOut)
+        );
+        assert_eq!(cells(&sheet)[0], ["", "2", "k"]);
     }
 
     #[test]

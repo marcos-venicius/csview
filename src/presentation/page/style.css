@@ -835,6 +835,93 @@ kbd {
   text-overflow: ellipsis;
 }
 
+/* The first column frozen (FR-41): over the columns scrolled under it. */
+.cell.frozen,
+.title.frozen {
+  z-index: 1;
+  background: var(--bg);
+  box-shadow: 2px 0 0 var(--edge);
+}
+
+.title.frozen {
+  background: var(--panel);
+}
+
+/* Opaque, so what is scrolled under it does not show through. */
+.cell.frozen.selected {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+}
+
+.cell.frozen.found {
+  background: color-mix(in srgb, var(--warning) 26%, var(--bg));
+}
+
+.cell.frozen.active {
+  background: var(--selection);
+}
+
+/* A title's right border, which resizes its column (FR-40). */
+.resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.resize:hover {
+  background: var(--accent);
+}
+
+/* The arrows on a border by columns hidden, which show them (FR-42). */
+.unhide {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 14px;
+  height: 16px;
+  margin-top: -8px;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 9px;
+  opacity: 0.7;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.unhide:hover {
+  opacity: 1;
+}
+
+.unhide.between {
+  width: 22px;
+  margin-left: -11px;
+}
+
+.unhide.between::before {
+  content: "\25C2\25B8";
+}
+
+.unhide.start {
+  margin-left: 1px;
+}
+
+.unhide.start::before {
+  content: "\25C2";
+}
+
+.unhide.end {
+  margin-left: -15px;
+}
+
+.unhide.end::before {
+  content: "\25B8";
+}
+
 /* Before the title of a column with fixed options. */
 .options-icon {
   flex: none;

@@ -46,26 +46,35 @@ impl Range {
 /// separators of a column of numbers, and `None` for any other.
 pub type Numbers = Vec<Option<Separators>>;
 
-/// Adds the cells of one row in `range`'s columns to `tally`.
+/// Adds the cells of one row in `range`'s columns to `tally`, but those of
+/// the columns `hidden`, in order (FR-42).
 pub fn tally_row<'a>(
     tally: &mut Tally,
     cells: impl IntoIterator<Item = &'a [u8]>,
     range: &Range,
     numbers: &Numbers,
+    hidden: &[usize],
 ) {
     for (column, cell) in cells.into_iter().enumerate().skip(range.first_column) {
         if column > range.last_column {
             break;
         }
-        tally.observe(cell, numbers.get(column).copied().flatten());
+        if hidden.binary_search(&column).is_err() {
+            tally.observe(cell, numbers.get(column).copied().flatten());
+        }
     }
 }
 
 /// The cells of one row in `range`'s columns, a blank one for each the row
-/// lacks.
-pub fn cells_in<'a>(cells: &'a [String], range: &Range) -> impl Iterator<Item = &'a str> {
+/// lacks, but those of the columns `hidden`, in order (FR-42).
+pub fn cells_in<'a>(
+    cells: &'a [String],
+    range: &Range,
+    hidden: &'a [usize],
+) -> impl Iterator<Item = &'a str> {
     range
         .columns()
+        .filter(|column| hidden.binary_search(column).is_err())
         .map(|column| cells.get(column).map_or("", String::as_str))
 }
 
@@ -114,6 +123,7 @@ impl Measuring {
                         shown.overlay.fields(row, reader),
                         &range,
                         &numbers,
+                        &shown.hidden,
                     );
                 },
             );
@@ -176,7 +186,7 @@ fn copy(bytes: &[u8], dialect: Dialect, shown: &Shown, range: &Range, scan: &Sca
     let encoding = dialect.encoding;
     let line = |row: Row, reader: &RecordReader<'_>, text: &mut String| {
         let cells = shown.overlay.decode(row, reader, encoding);
-        tsv::push_row(text, cells_in(&cells, range));
+        tsv::push_row(text, cells_in(&cells, range, &shown.hidden));
     };
     if shown.order.is_none() {
         // The rows come in the order shown.
@@ -435,10 +445,34 @@ mod tests {
             [b"9".as_slice(), b"8"],
             &range,
             &vec![None, Some(BRAZILIAN)],
+            &[],
         );
         assert_eq!((tally.count, tally.sum.text().as_deref()), (1, Some("8")));
         let cells = ["a".to_owned(), "b".to_owned()];
-        assert_eq!(cells_in(&cells, &range).collect::<Vec<_>>(), ["b", "", ""]);
+        assert_eq!(
+            cells_in(&cells, &range, &[]).collect::<Vec<_>>(),
+            ["b", "", ""]
+        );
+    }
+
+    #[test]
+    fn the_columns_hidden_are_left_out() {
+        let range = range((0, None), (0, 3));
+        let mut tally = Tally::default();
+        let numbers = vec![Some(BRAZILIAN); 4];
+        tally_row(
+            &mut tally,
+            [b"1".as_slice(), b"2", b"4", b"8"],
+            &range,
+            &numbers,
+            &[1, 3],
+        );
+        assert_eq!((tally.count, tally.sum.text().as_deref()), (2, Some("5")));
+        let cells = ["a", "b", "c", "d"].map(str::to_owned);
+        assert_eq!(
+            cells_in(&cells, &range, &[0, 2]).collect::<Vec<_>>(),
+            ["b", "d"]
+        );
     }
 
     #[test]

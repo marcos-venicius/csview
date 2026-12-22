@@ -34,6 +34,11 @@ pub struct Description<'a> {
     /// The key of each column, once the columns were arranged (FR-38):
     /// otherwise a column's key is its position.
     pub keys: Option<&'a [usize]>,
+    /// For each column, the width the user set, if any, and whether it is
+    /// hidden (FR-40, FR-42); a column past them has neither.
+    pub looks: &'a [(Option<u32>, bool)],
+    /// Whether the first column is frozen (FR-41).
+    pub frozen: bool,
     /// How far indexing and the column scan have got.
     pub progress: &'a Progress,
     /// What the column scan found, once done.
@@ -119,6 +124,8 @@ pub fn document(description: &Description<'_>) -> Value {
         dialect,
         header,
         keys,
+        looks,
+        frozen,
         progress,
         found,
         profiles,
@@ -138,6 +145,7 @@ pub fn document(description: &Description<'_>) -> Value {
         .enumerate()
         .map(|(index, title)| {
             let profile = profiles.map(|profiles| profiles.get(index));
+            let (width, hidden) = looks.get(index).copied().unwrap_or_default();
             json!({
                 // As text: the keys of columns added are past the integers a
                 // number of the page holds exactly.
@@ -149,11 +157,14 @@ pub fn document(description: &Description<'_>) -> Value {
                 "format": profile.flatten().and_then(format_name),
                 "chosen": choices.contains_key(&index),
                 "options": profile.flatten().and_then(|profile| profile.options.as_deref()),
+                "width": width,
+                "hidden": hidden,
             })
         })
         .collect();
     json!({
         "columns": columns,
+        "frozen": frozen,
         "rows": progress.rows,
         "estimatedRows": progress.estimated_rows(),
         "bytes": progress.bytes_total,
@@ -355,6 +366,8 @@ mod tests {
             dialect: DIALECT,
             header: None,
             keys: None,
+            looks: &[],
+            frozen: false,
             progress,
             found: None,
             profiles: None,
@@ -385,16 +398,20 @@ mod tests {
                     {
                         "key": "0", "title": "id", "letter": "A", "type": null,
                         "detected": null, "format": null, "chosen": false, "options": null,
+                        "width": null, "hidden": false,
                     },
                     {
                         "key": "1", "title": "nome", "letter": "B", "type": null,
                         "detected": null, "format": null, "chosen": false, "options": null,
+                        "width": null, "hidden": false,
                     },
                     {
                         "key": "2", "title": "C", "letter": "C", "type": null,
                         "detected": null, "format": null, "chosen": false, "options": null,
+                        "width": null, "hidden": false,
                     },
                 ],
+                "frozen": false,
                 "rows": 10,
                 "estimatedRows": 40,
                 "bytes": 1000,
@@ -438,6 +455,32 @@ mod tests {
                 .map(Value::from)
                 .each_ref()
         );
+    }
+
+    #[test]
+    fn describes_how_the_columns_are_seen() {
+        let progress = progress(250, false);
+        let looks = [(Some(120), false), (None, true)];
+        let value = document(&Description {
+            looks: &looks,
+            frozen: true,
+            ..plain(&progress)
+        });
+        let looked: Vec<(Value, Value)> = (0..3)
+            .map(|index| {
+                let column = &value["columns"][index];
+                (column["width"].clone(), column["hidden"].clone())
+            })
+            .collect();
+        assert_eq!(
+            looked,
+            [
+                (json!(120), json!(false)),
+                (Value::Null, json!(true)),
+                (Value::Null, json!(false)),
+            ]
+        );
+        assert_eq!(value["frozen"], true);
     }
 
     #[test]

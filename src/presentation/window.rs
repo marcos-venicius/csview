@@ -264,12 +264,7 @@ impl App {
         match message {
             Message::Ready => self.ready(),
             Message::Reload { tab, discard } => self.reload(tab, discard),
-            Message::KeepDisk { tab } => {
-                if let Some(sheet) = self.sheet(tab) {
-                    sheet.keep_over_disk();
-                    self.tick();
-                }
-            }
+            Message::KeepDisk { tab } => self.keep_disk(tab),
             Message::Pick => self.pick(),
             Message::Rows { tab, first, count } => self.rows(tab, first, count),
             Message::View { tab, view } => self.view(tab, view),
@@ -342,18 +337,18 @@ impl App {
             Message::InsertColumns { .. }
             | Message::DeleteColumns { .. }
             | Message::DuplicateColumns { .. }
-            | Message::MoveColumns { .. } => self.columns(&message),
+            | Message::MoveColumns { .. }
+            | Message::HideColumns { .. }
+            | Message::ShowColumns { .. }
+            | Message::Widths { .. }
+            | Message::Freeze { .. } => self.columns(&message),
             Message::Rename {
                 tab,
                 column,
                 text,
                 unheld,
             } => self.rename(tab, column, &text, unheld),
-            Message::CancelCopy { tab } => {
-                if let Some(sheet) = self.sheet(tab) {
-                    sheet.cancel_copy();
-                }
-            }
+            Message::CancelCopy { tab } => self.cancel_copy(tab),
             Message::Open { path } => {
                 self.open_all(&[path]);
             }
@@ -1307,7 +1302,22 @@ impl App {
         self.outcome(outcome, "rows.not_now", "rows.too_many");
     }
 
-    /// Does what a message about whole columns asks (FR-38, FR-39).
+    /// The user keeps the tab's changes over the file changed on disk (FR-52).
+    fn keep_disk(&mut self, tab: u64) {
+        if let Some(sheet) = self.sheet(tab) {
+            sheet.keep_over_disk();
+            self.tick();
+        }
+    }
+
+    /// The user stops the copy going on in the tab.
+    fn cancel_copy(&mut self, tab: u64) {
+        if let Some(sheet) = self.sheet(tab) {
+            sheet.cancel_copy();
+        }
+    }
+
+    /// Does what a message about whole columns asks (FR-38 to FR-42).
     fn columns(&mut self, message: &Message) {
         match *message {
             Message::InsertColumns {
@@ -1328,8 +1338,44 @@ impl App {
                 count,
                 to,
             } => self.change_columns(tab, |sheet| sheet.move_columns(first, count, to)),
-            _ => {}
+            _ => self.look(message),
         }
+    }
+
+    /// Does what a message about how columns are seen asks (FR-40 to
+    /// FR-42): nothing in the file changes.
+    fn look(&mut self, message: &Message) {
+        let (Message::HideColumns { tab, .. }
+        | Message::ShowColumns { tab, .. }
+        | Message::Widths { tab, .. }
+        | Message::Freeze { tab, .. }) = *message
+        else {
+            return;
+        };
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        let refused = match message {
+            Message::HideColumns { first, count, .. } => !sheet.hide_columns(*first, *count),
+            Message::ShowColumns { first, count, .. } => {
+                sheet.show_columns(first.map(|first| (first, *count)));
+                false
+            }
+            Message::Widths { widths, .. } => {
+                sheet.set_widths(widths);
+                false
+            }
+            Message::Freeze { frozen, .. } => {
+                sheet.freeze(*frozen);
+                false
+            }
+            _ => false,
+        };
+        if refused {
+            let message = self.strings.text("columns.last_shown").to_owned();
+            self.call("failed", &message);
+        }
+        self.tick();
     }
 
     /// Changes whole columns of tab `tab` as `change` does (FR-38, FR-39),

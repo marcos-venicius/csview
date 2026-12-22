@@ -352,7 +352,7 @@ impl Editor {
 
     /// Clears the cells of `rows` in `columns`, at once whatever their
     /// number (FR-33).
-    pub fn clear(&mut self, rows: RowMask, columns: std::ops::Range<usize>) {
+    pub fn clear(&mut self, rows: RowMask, columns: impl IntoIterator<Item = usize>) {
         let change = Arc::make_mut(&mut self.edits).clear(rows, columns);
         self.record(change, false);
     }
@@ -368,7 +368,7 @@ impl Editor {
     pub fn fill(
         &mut self,
         rows: RowMask,
-        columns: std::ops::Range<usize>,
+        columns: impl IntoIterator<Item = usize>,
         text: &str,
         unheld: Option<Unheld>,
     ) -> Result<(), Vec<char>> {

@@ -114,11 +114,23 @@ export function visibleColumns(offsets, left, width) {
   return { first, end };
 }
 
-/** The scroll position that brings `column` fully on screen. */
-export function ensureColumnVisible(offsets, column, left, width) {
+/**
+ * The scroll position that brings `column` fully on screen, out from under
+ * the column `frozen` (FR-41), -1 for none, which stays on screen itself.
+ */
+export function ensureColumnVisible(offsets, column, left, width, frozen = -1) {
+  if (column === frozen) {
+    return left;
+  }
+  // The column frozen is the first one shown, those before it hidden: it
+  // covers the screen up to its end, none of it with none frozen.
+  const covered = offsets[frozen + 1];
   // Its end on screen, then its start, which wins for a column wider than
   // the screen.
-  return Math.min(offsets[column], Math.max(left, offsets[column + 1] - width));
+  return Math.max(
+    Math.min(offsets[column] - covered, Math.max(left, offsets[column + 1] - width)),
+    0,
+  );
 }
 
 /**
@@ -134,4 +146,16 @@ export function columnAt(offsets, x) {
   const columns = offsets.length - 1;
   const found = offsets.slice(1).findIndex((end) => end > x);
   return found === -1 ? Math.max(columns - 1, 0) : found;
+}
+
+/**
+ * The column at `x` pixels from the grid's left edge, scrolled `left`
+ * pixels: the column `frozen` (FR-41), -1 for none, covers its own width.
+ */
+export function columnOnScreen(offsets, x, left, frozen) {
+  // The column frozen is the first one shown: it ends where it covers.
+  if (frozen >= 0 && x < offsets[frozen + 1]) {
+    return frozen;
+  }
+  return columnAt(offsets, x + left);
 }

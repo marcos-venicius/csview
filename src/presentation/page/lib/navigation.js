@@ -8,7 +8,8 @@ import { keyOf } from "./keys.js";
  * move it.
  * @param {{row: number, column: number}} cell
  * @param {{key: string, ctrlKey: boolean, shiftKey: boolean, altKey: boolean}} event
- * @param {{rows: number, columns: number, pageRows: number}} size
+ * @param {{rows: number, columns: number, pageRows: number, hidden?: number[]}} size
+ *   `hidden` holds the columns hidden (FR-42), which the active cell skips
  */
 export function navigate(cell, event, size) {
   if (event.altKey || size.rows === 0 || size.columns === 0) {
@@ -23,8 +24,20 @@ export function navigate(cell, event, size) {
   const { row, column } = cell;
   const ctrl = event.ctrlKey;
   const key = keyOf(event);
+  const hidden = new Set(size.hidden);
+  // The next column shown from `from` going `by`, or `from` with none.
+  const toward = (from, by, start = from) => {
+    for (let next = start + by; next >= 0 && next <= lastColumn; next += by) {
+      if (!hidden.has(next)) {
+        return next;
+      }
+    }
+    return from;
+  };
+  const first = toward(column, 1, -1);
+  const last = toward(column, -1, lastColumn + 1);
   if (key === "Tab" && !ctrl) {
-    return at(row, column + (event.shiftKey ? -1 : 1));
+    return at(row, toward(column, event.shiftKey ? -1 : 1));
   }
   if (event.shiftKey) {
     return null;
@@ -35,17 +48,17 @@ export function navigate(cell, event, size) {
     case "ArrowDown":
       return at(ctrl ? lastRow : row + 1, column);
     case "ArrowLeft":
-      return at(row, ctrl ? 0 : column - 1);
+      return at(row, ctrl ? first : toward(column, -1));
     case "ArrowRight":
-      return at(row, ctrl ? lastColumn : column + 1);
+      return at(row, ctrl ? last : toward(column, 1));
     case "PageUp":
       return ctrl ? null : at(row - size.pageRows, column);
     case "PageDown":
       return ctrl ? null : at(row + size.pageRows, column);
     case "Home":
-      return at(ctrl ? 0 : row, 0);
+      return at(ctrl ? 0 : row, first);
     case "End":
-      return at(ctrl ? lastRow : row, lastColumn);
+      return at(ctrl ? lastRow : row, last);
     default:
       return null;
   }

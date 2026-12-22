@@ -499,8 +499,8 @@ impl Edits {
         change
     }
 
-    /// Clears the cells of `rows` in `columns`.
-    pub fn clear(&mut self, rows: RowMask, columns: Range<usize>) -> Change {
+    /// Clears the cells of `rows` in `columns`, by position.
+    pub fn clear(&mut self, rows: RowMask, columns: impl IntoIterator<Item = usize>) -> Change {
         self.fill(
             rows,
             columns,
@@ -511,13 +511,18 @@ impl Edits {
         )
     }
 
-    /// Writes `written` into every cell of `rows` in `columns`.
-    pub fn fill(&mut self, rows: RowMask, columns: Range<usize>, written: Written) -> Change {
+    /// Writes `written` into every cell of `rows` in `columns`, by position.
+    pub fn fill(
+        &mut self,
+        rows: RowMask,
+        columns: impl IntoIterator<Item = usize>,
+        written: Written,
+    ) -> Change {
         self.count += 1;
         let change = Change::Fill(Block {
             seq: self.count,
             rows,
-            columns: columns.map(|column| self.key(column)).collect(),
+            columns: columns.into_iter().map(|column| self.key(column)).collect(),
             holds: Arc::new(written),
         });
         self.apply(&change);

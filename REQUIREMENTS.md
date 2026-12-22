@@ -256,13 +256,34 @@ permission (FR-47).
   otherwise that column alone; undo puts them back.
 - **FR-40** **Resize the width** by dragging the header border. Double-clicking fits it to
   the visible content. Width is view-only and not remembered after the file is closed.
+  With several whole columns selected, or everything (the corner of the grid, Ctrl+A),
+  dragging the border of one of them gives them all the same width, and double-clicking
+  fits each to its own visible content. Hidden columns are left out. A width is
+  kept between 24 and 2000 pixels at 100% zoom; fitting looks at the title, with its
+  icon and menu button, and the rows on screen.
 - **FR-41** **Freeze** the first row (the header, frozen by default) and the first column.
-  View-only, and not remembered after the file is closed.
+  View-only, and not remembered after the file is closed. "Freeze first column" in the
+  title menu turns it on and off; what stays frozen is the first position, whichever
+  column is there, as columns move. With the first columns hidden, the first one shown
+  is frozen. A frozen column stays at the left edge as the grid scrolls sideways, over
+  the columns scrolled under it.
 - **FR-42** **Hide and unhide columns.** View-only: a hidden column **stays in the file**
   on save. Hidden columns are not remembered after the file is closed.
+  - "Hide column" in the title menu hides the columns it acts on (FR-38). Where columns
+    are hidden, two small arrows on the border between the titles next to them show it
+    (one arrow, toward them, when they are the first or the last columns); clicking them
+    shows those columns again. "Unhide columns" in the title menu, there when any column
+    is hidden, shows them all.
+  - At least one column stays shown: "Hide column" is off in the title menu when hiding
+    would leave none, and any other way of hiding them all is refused with a message
+    saying so.
   - A hidden column is left out of everything done on what is shown: find does not
-    search it, copying a range that spans it copies only the columns shown, and pasting
-    skips it, as with rows a filter hides. A filter already set on it keeps applying.
+    search it, copying a range that spans it copies only the columns shown, the count and
+    sum of the selection leave it out, pasting, clearing and filling skip it, as with
+    rows a filter hides, and moving with the keyboard steps over it. A filter already set
+    on it keeps applying.
+- Widths, hidden columns and the frozen column follow their columns as they move (FR-39),
+  and stay as they were when the file is saved or read again (FR-53).
 
 Column operations are built in two steps: M7a, what changes the file (FR-38, FR-39), and
 M7b, what changes only the view (FR-40, FR-41, FR-42).
@@ -358,6 +379,10 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
   the column menu's type, format and condition, Save as's delimiter and encoding, and any
   added later) is csview's own control, drawn with the app's theme, never the system's
   native select. How it is used from the keyboard is settled when it is built.
+- **FR-67** **No system context menu.** A right click opens only csview's own menus: on
+  cells, row numbers and column titles in the grid (FR-36, FR-38) and on tabs.
+  Everywhere else, text fields included, it opens nothing; cut, copy and paste in a
+  field stay on their shortcuts.
 
 ## 12. Shortcuts (Google Sheets style, no Vim shortcuts)
 

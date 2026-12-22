@@ -5,6 +5,7 @@ import {
   clampTop,
   columnAt,
   columnOffsets,
+  columnOnScreen,
   ensureColumnVisible,
   ensureVisible,
   MIN_THUMB,
@@ -119,6 +120,20 @@ test("bringing a column on screen", () => {
   assert.equal(ensureColumnVisible(offsets, 1, 100, 50), 100);
 });
 
+test("a column comes out from under the one frozen", () => {
+  const offsets = columnOffsets([100, 50, 80, 120]);
+  // Scrolled 200: column 2 starts at 150, under the first 100 pixels.
+  assert.equal(ensureColumnVisible(offsets, 2, 200, 300, 0), 50);
+  assert.equal(ensureColumnVisible(offsets, 1, 120, 300, 0), 0, "never before the start");
+  assert.equal(ensureColumnVisible(offsets, 3, 0, 300, 0), 50, "its end on screen");
+  assert.equal(ensureColumnVisible(offsets, 3, 140, 300, 0), 130, "past the one frozen");
+  assert.equal(ensureColumnVisible(offsets, 0, 200, 300, 0), 200, "the one frozen stays");
+  assert.equal(ensureColumnVisible(offsets, 2, 200, 300, -1), 150, "none frozen");
+  // The first column shown frozen, after one hidden.
+  const hidden = columnOffsets([0, 100, 80]);
+  assert.equal(ensureColumnVisible(hidden, 2, 150, 300, 1), 0);
+});
+
 test("the row under the pointer, kept within the rows", () => {
   assert.equal(rowAt(10, 0, 100), 10);
   assert.equal(rowAt(10.5, ROW_HEIGHT * 0.4, 100), 10);
@@ -138,4 +153,15 @@ test("the column under the pointer, kept within the columns", () => {
   assert.equal(columnAt(offsets, 230), 2, "past the last column");
   assert.equal(columnAt(offsets, -10), 0, "left of the first");
   assert.equal(columnAt([0], 10), 0, "no columns");
+});
+
+test("the column under the pointer with one frozen", () => {
+  const offsets = columnOffsets([100, 50, 80]);
+  assert.equal(columnOnScreen(offsets, 99, 120, 0), 0, "over the one frozen");
+  assert.equal(columnOnScreen(offsets, 100, 120, 0), 2);
+  assert.equal(columnOnScreen(offsets, 10, 120, -1), 1, "none frozen");
+  assert.equal(columnOnScreen(offsets, -5, 120, -1), 1, "left of the grid, none frozen");
+  const hidden = columnOffsets([0, 100, 80]);
+  assert.equal(columnOnScreen(hidden, 99, 50, 1), 1);
+  assert.equal(columnOnScreen(hidden, 100, 50, 1), 2);
 });

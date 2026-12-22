@@ -225,6 +225,42 @@ pub enum Message {
         /// The column they go before.
         to: usize,
     },
+    /// Hide the `count` columns from `first` in tab `tab` (FR-42).
+    HideColumns {
+        /// The tab's id.
+        tab: u64,
+        /// The first column.
+        first: usize,
+        /// How many columns.
+        count: usize,
+    },
+    /// Show again the `count` columns from `first` in tab `tab`, or every
+    /// column without `first` (FR-42).
+    ShowColumns {
+        /// The tab's id.
+        tab: u64,
+        /// The first column.
+        #[serde(default)]
+        first: Option<usize>,
+        /// How many columns.
+        #[serde(default)]
+        count: usize,
+    },
+    /// Set the widths of columns of tab `tab`: each column's position and
+    /// its width, in pixels at 100% (FR-40).
+    Widths {
+        /// The tab's id.
+        tab: u64,
+        /// The columns and their widths.
+        widths: Vec<(usize, u32)>,
+    },
+    /// Freeze the first column of tab `tab`, or let it go (FR-41).
+    Freeze {
+        /// The tab's id.
+        tab: u64,
+        /// Whether it is frozen.
+        frozen: bool,
+    },
     /// Rename the title of `column` in tab `tab` to `text` (FR-35).
     /// Characters the file's encoding cannot hold are dealt with as
     /// `unheld` says, once the user chose.
@@ -675,6 +711,48 @@ mod tests {
                 first: 0,
                 count: 2,
                 to: 5
+            })
+        );
+    }
+
+    #[test]
+    fn decodes_how_columns_are_seen() {
+        assert_eq!(
+            decode(r#"{"type":"hide-columns","tab":1,"first":2,"count":3}"#),
+            Some(Message::HideColumns {
+                tab: 1,
+                first: 2,
+                count: 3
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"show-columns","tab":1,"first":2,"count":3}"#),
+            Some(Message::ShowColumns {
+                tab: 1,
+                first: Some(2),
+                count: 3
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"show-columns","tab":1}"#),
+            Some(Message::ShowColumns {
+                tab: 1,
+                first: None,
+                count: 0
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"widths","tab":1,"widths":[[0,120],[3,64]]}"#),
+            Some(Message::Widths {
+                tab: 1,
+                widths: vec![(0, 120), (3, 64)]
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"freeze","tab":1,"frozen":true}"#),
+            Some(Message::Freeze {
+                tab: 1,
+                frozen: true
             })
         );
     }

@@ -59,12 +59,20 @@ test("line breaks show as arrows", () => {
 });
 
 test("column widths", () => {
-  assert.equal(columnWidth("id", []), MIN_WIDTH);
-  assert.equal(columnWidth("id", ["x".repeat(1000)]), MAX_WIDTH);
-  assert.equal(columnWidth("", ["x".repeat(20)]), 168);
-  assert.equal(columnWidth("t".repeat(20), []), 183);
-  assert.equal(columnWidth("", ["a\nb"]), MIN_WIDTH);
-  assert.equal(columnWidth("", ["a\nbcdefghi"]), 109);
+  const titled = (title, options = null) => ({ title, options });
+  assert.equal(columnWidth(titled("id"), []), MIN_WIDTH);
+  assert.equal(columnWidth(titled("id"), ["x".repeat(1000)]), MAX_WIDTH);
+  assert.equal(columnWidth(titled(""), ["x".repeat(20)]), 168);
+  assert.equal(columnWidth(titled("id"), ["x".repeat(100)], 2000), 760, "fitted, past the most");
+  assert.equal(columnWidth(titled("id"), ["x".repeat(1000)], 2000), 2000);
+  assert.equal(columnWidth(titled(""), ["a\nb"]), MIN_WIDTH);
+  assert.equal(columnWidth(titled(""), ["a\nbcdefghi"]), 109);
+  // The title's text, with its padding, border and menu button around it,
+  // and the icon of fixed options when it has them.
+  assert.equal(columnWidth(titled("t".repeat(20)), []), 219);
+  assert.equal(columnWidth(titled("t".repeat(20), ["a", "b"]), []), 236);
+  assert.equal(columnWidth(titled("amount"), ["1"]), 93, "a title wider than its values");
+  assert.equal(columnWidth(titled("t".repeat(20)), ["x".repeat(30)]), 242, "values wider");
 });
 
 test("numbers follow the language", () => {

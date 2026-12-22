@@ -85,3 +85,28 @@ test("Shift+Tab moves left as WebKitGTK sends it", () => {
   assert.deepEqual(navigate(middle, shiftTab, size), { row: 50, column: 1 });
   assert.equal(navigate(middle, { ...shiftTab, ctrlKey: true }, size), null);
 });
+
+test("the active cell skips the columns hidden", () => {
+  // Columns 0 to 5; 0, 2, 3 and 5 hidden.
+  const hiding = { ...size, columns: 6, hidden: [0, 2, 3, 5] };
+  const at = (column) => ({ row: 50, column });
+  assert.deepEqual(navigate(at(1), key("ArrowRight"), hiding), at(4));
+  assert.deepEqual(navigate(at(4), key("ArrowLeft"), hiding), at(1));
+  assert.deepEqual(navigate(at(4), key("ArrowRight"), hiding), at(4), "none shown past it");
+  assert.deepEqual(navigate(at(1), key("ArrowLeft"), hiding), at(1), "none shown before it");
+  assert.deepEqual(navigate(at(1), key("Tab"), hiding), at(4));
+  assert.deepEqual(navigate(at(4), key("Tab", { shift: true }), hiding), at(1));
+  assert.deepEqual(navigate(at(4), key("Home"), hiding), at(1));
+  assert.deepEqual(navigate(at(1), key("End"), hiding), at(4));
+  assert.deepEqual(navigate(at(4), key("ArrowLeft", { ctrl: true }), hiding), at(1));
+  assert.deepEqual(navigate(at(1), key("ArrowRight", { ctrl: true }), hiding), at(4));
+  assert.deepEqual(navigate(at(1), key("ArrowDown"), hiding), { row: 51, column: 1 });
+  // Nothing hidden next to it.
+  const one = { ...size, columns: 6, hidden: [3] };
+  assert.deepEqual(navigate(at(1), key("ArrowRight"), one), at(2));
+  assert.deepEqual(navigate(at(2), key("ArrowRight"), one), at(4));
+  assert.deepEqual(navigate(at(0), key("ArrowLeft"), one), at(0));
+  assert.deepEqual(navigate(at(5), key("ArrowRight"), one), at(5));
+  assert.deepEqual(navigate(at(2), key("Home"), one), at(0));
+  assert.deepEqual(navigate(at(2), key("End"), one), at(5));
+});

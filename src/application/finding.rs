@@ -43,6 +43,9 @@ pub struct Shown {
     pub order: Option<Arc<[u32]>>,
     /// The user's changes.
     pub overlay: Overlay,
+    /// The columns hidden (FR-42), in order: a copy, a count or a sum
+    /// leaves them out.
+    pub hidden: Arc<[usize]>,
 }
 
 impl Finding {
