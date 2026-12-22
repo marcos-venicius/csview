@@ -271,6 +271,37 @@ mod tests {
         assert_eq!(url("/style.css"), "csview://localhost/style.css");
     }
 
+    /// The sources the page's policy lets `directive` load from.
+    fn policy_sources(directive: &str) -> Vec<String> {
+        let start = TEMPLATE.find("Content-Security-Policy").unwrap();
+        let content = &TEMPLATE[start..];
+        let from = content.find("content=\"").unwrap() + "content=\"".len();
+        let policy = &content[from..from + content[from..].find('"').unwrap()];
+        policy
+            .split(';')
+            .map(str::split_whitespace)
+            .find_map(|mut words| {
+                (words.next() == Some(directive)).then(|| words.map(str::to_owned).collect())
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_policy_lets_the_page_load_its_own_files_on_both_systems() {
+        // WebKitGTK serves the page from csview:, WebView2 from an http
+        // host (see ORIGIN): a policy naming only one leaves the page
+        // unstyled and dead on the other.
+        for directive in ["script-src", "style-src", "font-src", "img-src"] {
+            assert_eq!(
+                policy_sources(directive),
+                ["csview:", "http://csview.localhost"],
+                "{directive}: both origins and nothing else (NFR-12)"
+            );
+        }
+        assert_eq!(policy_sources("default-src"), ["'none'"]);
+        assert!(policy_sources("frame-src").is_empty(), "no such directive");
+    }
+
     #[test]
     #[cfg(windows)]
     fn urls_on_windows() {

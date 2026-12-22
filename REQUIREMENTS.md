@@ -48,6 +48,14 @@ Both the application and the binary are called **`csview`**.
     WebView2 loader is static, it is a GUI-subsystem program, and it carries its icon
     (`assets/csview.ico`, drawn from the SVG), which its window shows in the title bar
     and the taskbar.
+  - The page and its files (scripts, styles, fonts, images) come from the binary, at an
+    address that differs by system: `csview://localhost/` on Linux, where WebKitGTK loads
+    csview's own scheme, and `http://csview.localhost/` on Windows, where WebView2 does
+    not load a scheme of its own and wry serves it as that host. The page's Content
+    Security Policy names both origins (`csview:` and `http://csview.localhost`) in each
+    directive that loads a file, and nothing else: missing the Windows one leaves a
+    window with no styles and no scripts, which no Linux run shows. Tests check the
+    address on each system and that the policy names both origins.
   - An Inno Setup installer, `csview-setup-x64.exe`, installs for the current user only,
     with no administrator prompt: under `%LOCALAPPDATA%\Programs\csview`, with a Start
     Menu entry, an uninstaller, and csview in "Open with" for `.csv` and `.tsv` files
