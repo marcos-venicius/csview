@@ -103,6 +103,9 @@ shellcheck "${scripts[@]}"
 step "commit-msg hook tests"
 .githooks/tests/commit-msg.test.sh -q
 
+step "install tests"
+scripts/tests/install.test.sh -q
+
 if [[ ${mutants} == no ]]; then
   printf '\ncheck: all passed (mutation runs skipped)\n'
   exit 0
@@ -113,6 +116,11 @@ changed=$(changed_files)
 if grep -q '^\.githooks/' <<<"${changed}"; then
   step "mutation: commit-msg hook"
   .githooks/tests/mutate.sh
+fi
+
+if grep -qE '^(install\.sh|uninstall\.sh|linux/|scripts/tests/install)' <<<"${changed}"; then
+  step "mutation: install scripts"
+  scripts/tests/install.mutate.sh
 fi
 
 if grep -q '\.rs$' <<<"${changed}"; then

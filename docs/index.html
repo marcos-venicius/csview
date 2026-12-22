@@ -72,6 +72,7 @@
           <a href="#screens" data-i18n="nav.screens">Screenshots</a>
           <a href="#shortcuts" data-i18n="nav.shortcuts">Shortcuts</a>
           <a href="#how" data-i18n="nav.how">How it works</a>
+          <a href="#install" data-i18n="nav.install">Install</a>
         </nav>
         <div class="nav-tools">
           <fieldset class="switch" aria-label="Language" data-i18n-label="nav.language">
@@ -323,6 +324,32 @@
             </li>
           </ol>
           <p class="stack reveal" data-i18n="how.stack">One Rust binary on tao and wry, using the system's webview: no browser bundled, no frontend build.</p>
+        </div>
+      </section>
+
+      <section id="install">
+        <div class="wrap">
+          <h2 class="reveal" data-i18n="install.title">Install on Linux</h2>
+          <p class="install-sub reveal" data-i18n="install.sub">Built from source in one step, then in your launcher and in the Open with menu of CSV and TSV files.</p>
+          <ol class="steps">
+            <li class="reveal">
+              <h3 data-i18n="install.libraries.title">The libraries</h3>
+              <p data-i18n="install.libraries.text">The window is the system's WebKitGTK view. To build, its development files, and Rust through rustup: the repository pins its version, which rustup fetches by itself.</p>
+              <pre class="shell"><span class="prompt">$ </span>sudo apt install libwebkit2gtk-4.1-dev libsoup-3.0-dev libdbus-1-dev pkg-config</pre>
+            </li>
+            <li class="reveal">
+              <h3 data-i18n="install.build.title">Build and install</h3>
+              <p data-i18n="install.build.text">install.sh builds in release mode and installs the binary, its icon and a desktop entry under ~/.local, or wherever PREFIX says.</p>
+              <pre class="shell"><span class="prompt">$ </span>git clone https://github.com/marcos-venicius/csview.git
+<span class="prompt">$ </span>cd csview
+<span class="prompt">$ </span>./install.sh</pre>
+            </li>
+            <li class="reveal">
+              <h3 data-i18n="install.open.title">Open a file</h3>
+              <p data-i18n="install.open.text">From the launcher, a file manager or a terminal, which gets its prompt back at once. uninstall.sh takes it all away again, keeping your settings.</p>
+              <pre class="shell"><span class="prompt">$ </span>csview sales.csv</pre>
+            </li>
+          </ol>
         </div>
       </section>
     </main>

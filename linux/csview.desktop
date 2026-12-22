@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=csview
+GenericName=CSV viewer and editor
+GenericName[pt_BR]=Visualizador e editor de CSV
+Comment=Open and edit CSV files of any size
+Comment[pt_BR]=Abra e edite arquivos CSV de qualquer tamanho
+# install.sh rewrites this line with the absolute path it installed the
+# binary to: a file manager does not read a login shell's PATH.
+Exec=csview %F
+Icon=csview
+# %F: one or more local paths, which csview opens in tabs (FR-02).
+Terminal=false
+# csview detaches and the parent exits at once (FR-01): nothing is left to
+# claim a startup notification, so the desktop would show a launching cursor
+# until it gave up.
+StartupNotify=false
+# The window's app id on Wayland is the program's name.
+StartupWMClass=csview
+MimeType=text/csv;text/tab-separated-values;
+Categories=Office;Spreadsheet;Viewer;
+Keywords=csv;tsv;spreadsheet;table;viewer;editor;
+Keywords[pt_BR]=csv;tsv;planilha;tabela;visualizador;editor;

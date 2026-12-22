@@ -17,13 +17,17 @@ Both the application and the binary are called **`csview`**.
   a margin).
 - **NFR-03** Target platform: Linux, tested on Wayland (COSMIC). Windows and macOS are out
   of scope for v1, but no architectural decision should prevent supporting them later.
-- **NFR-04** Distribution: binary + `install.sh`, which installs the binary, the `.desktop`
-  file, the icon and the association with the `text/csv` MIME type (and
-  `text/tab-separated-values`), so the app shows up in the launcher and in "Open with".
+- **NFR-04** Distribution: binary + `install.sh`, which builds csview and installs the
+  binary, the `.desktop` file, the icon and the association with the `text/csv` MIME type
+  (and `text/tab-separated-values`), so the app shows up in the launcher and in "Open
+  with". It installs under `~/.local` unless `PREFIX` says otherwise, and the `.desktop`
+  file runs the binary by its absolute path. `uninstall.sh` removes what it installed,
+  keeping the settings and recent files.
 - **NFR-04a** Icon: `assets/csview.svg` (256×256), a white comma on the `mark` blue
   (`#1f6feb`). It follows the rules of the `mark` icon: flat, no gradient or shadow, just
-  one `<rect>` and one `<path>`, so that ImageMagick can generate the PNG from it. The PNG
-  for the `.desktop` file is generated from the SVG and is also kept in the repository.
+  one `<rect>` and one `<path>`. The PNG for the `.desktop` file is drawn from the SVG by
+  `scripts/icon-png.sh` and is also kept in the repository, so installing needs no
+  image tool.
 - **NFR-05** Every new dependency needs an explicit reason, as in `mark`.
 - **NFR-11** **Checks in the repository**, which every change passes (how to work with
   them is in `CLAUDE.md`):

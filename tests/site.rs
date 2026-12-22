@@ -172,6 +172,9 @@ fn the_site_uses_the_app_s_fonts() {
 /// The site's own address (FR-74).
 const ADDRESS: &str = "https://marcos-venicius.github.io/csview/";
 
+/// The repository the install steps clone (FR-70, NFR-04).
+const REPOSITORY: &str = "https://github.com/marcos-venicius/csview.git";
+
 /// Nothing on the site is fetched from elsewhere (FR-70); the one address
 /// it names, its own, only says where it lives.
 #[test]
@@ -194,7 +197,8 @@ fn the_site_fetches_nothing_from_elsewhere() {
 }
 
 /// Every absolute address the site gives, for search engines and for links
-/// shared (FR-74), is its own.
+/// shared (FR-74), is its own, but for the repository the install steps
+/// clone.
 #[test]
 fn the_site_names_only_its_own_address() {
     let absolute = Regex::new(r#"https?://[^"\s<]+"#).unwrap();
@@ -205,6 +209,7 @@ fn the_site_names_only_its_own_address() {
             .map(|found| found.as_str())
             .filter(|address| {
                 !address.starts_with(ADDRESS)
+                    && *address != REPOSITORY
                     && !address.starts_with("https://schema.org")
                     && !address.starts_with("http://www.sitemaps.org/schemas/")
             })

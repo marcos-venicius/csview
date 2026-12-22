@@ -1055,3 +1055,40 @@ kbd {
     display: none;
   }
 }
+
+/* Installing (NFR-04): the same steps as "How it works", each with its
+   commands. */
+#install {
+  padding: 70px 0 90px;
+}
+
+/* One step under the other: each command fits on its lines. */
+#install .steps {
+  grid-template-columns: 1fr;
+  max-width: 780px;
+}
+
+.install-sub {
+  max-width: 640px;
+  margin: 12px 0 0;
+  color: var(--soft);
+  font-size: 16px;
+}
+
+.shell {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre;
+}
+
+.shell .prompt {
+  color: var(--dim);
+  user-select: none;
+}
