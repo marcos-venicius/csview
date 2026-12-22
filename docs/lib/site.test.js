@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { LANGUAGES, MAX_TILT, pickLanguage, pickTheme, THEMES, textOf, tilt } from "./site.js";
+import {
+  LANGUAGES,
+  MAX_TILT,
+  PLATFORMS,
+  pickLanguage,
+  pickTheme,
+  platformOf,
+  THEMES,
+  textOf,
+  tilt,
+} from "./site.js";
 
 test("the site opens in the language chosen before", () => {
   assert.equal(pickLanguage("pt-BR", ["en-US"]), "pt-BR");
@@ -63,4 +73,15 @@ test("no tilt shows as minus zero", () => {
   // Just past the middle, a lean too small to keep rounds to a plain zero.
   assert.ok(Object.is(tilt(50.0001, 25.0001, 100, 50).rotateX, 0));
   assert.ok(Object.is(tilt(49.9999, 24.9999, 100, 50).rotateY, 0));
+});
+
+test("the install section opens on the visitor's system", () => {
+  assert.deepEqual(PLATFORMS, ["linux", "windows"]);
+  assert.equal(
+    platformOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0"),
+    "windows",
+  );
+  assert.equal(platformOf("Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/133.0"), "linux");
+  assert.equal(platformOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) Safari/605.1.15"), "linux");
+  assert.equal(platformOf(""), "linux");
 });

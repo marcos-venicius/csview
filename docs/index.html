@@ -6,7 +6,7 @@
     <title data-i18n="meta.title">csview — a CSV viewer and editor for very large files</title>
     <meta
       name="description"
-      content="csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux."
+      content="csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux and Windows."
     />
     <link rel="canonical" href="https://marcos-venicius.github.io/csview/" />
     <link rel="icon" href="csview.svg" type="image/svg+xml" />
@@ -16,7 +16,7 @@
     <meta property="og:site_name" content="csview" />
     <meta property="og:url" content="https://marcos-venicius.github.io/csview/" />
     <meta property="og:title" content="csview — a CSV viewer and editor for very large files" />
-    <meta property="og:description" content="csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux." />
+    <meta property="og:description" content="csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux and Windows." />
     <meta property="og:image" content="https://marcos-venicius.github.io/csview/og.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
@@ -26,18 +26,18 @@
     <meta property="og:locale:alternate" content="pt_BR" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="csview — a CSV viewer and editor for very large files" />
-    <meta name="twitter:description" content="csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux." />
+    <meta name="twitter:description" content="csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux and Windows." />
     <meta name="twitter:image" content="https://marcos-venicius.github.io/csview/og.png" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "csview",
-        "description": "csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux.",
+        "description": "csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux and Windows.",
         "url": "https://marcos-venicius.github.io/csview/",
         "image": "https://marcos-venicius.github.io/csview/og.png",
         "applicationCategory": "UtilitiesApplication",
-        "operatingSystem": "Linux",
+        "operatingSystem": "Linux, Windows",
         "softwareVersion": "0.1.0",
         "fileSize": "4.4 MB"
       }
@@ -116,7 +116,7 @@
           <p class="hero-tag reveal">
             <b>v0.1.0</b>
             <b>4.4 MB</b>
-            <span data-i18n="hero.tag">one binary · Linux · works offline</span>
+            <span data-i18n="hero.tag">one binary · Linux and Windows · works offline</span>
           </p>
           <h1 class="reveal">
             <span data-i18n="hero.title">CSV files too big for a spreadsheet,</span>
@@ -329,9 +329,19 @@
 
       <section id="install">
         <div class="wrap">
-          <h2 class="reveal" data-i18n="install.title">Install on Linux</h2>
-          <p class="install-sub reveal" data-i18n="install.sub">Built from source in one step, then in your launcher and in the Open with menu of CSV and TSV files.</p>
-          <ol class="steps">
+          <h2 class="reveal" data-i18n="install.title">Install</h2>
+          <p class="install-sub reveal" data-i18n="install.sub">On Linux and on Windows, ending in your launcher or Start menu and in the Open with menu of CSV and TSV files.</p>
+          <div class="platforms reveal" role="tablist" aria-label="System" data-i18n-label="install.platforms">
+            <button type="button" class="platform" role="tab" id="platform-linux" aria-selected="true" aria-controls="install-linux" data-platform="linux">
+              <svg class="platform-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 10 2.5 2L7 14" /><path d="M12.5 15H17" /></svg>
+              Linux
+            </button>
+            <button type="button" class="platform" role="tab" id="platform-windows" aria-selected="false" aria-controls="install-windows" data-platform="windows" tabindex="-1">
+              <svg class="platform-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5 10.5 5v6.5H4z" /><path d="M12.5 4.6 20 3v8.5h-7.5z" /><path d="M4 13.5h6.5V20L4 18.5z" /><path d="M12.5 13.5H20V22l-7.5-1.6z" /></svg>
+              Windows
+            </button>
+          </div>
+          <ol class="steps" id="install-linux" role="tabpanel" aria-labelledby="platform-linux">
             <li class="reveal">
               <h3 data-i18n="install.libraries.title">The libraries</h3>
               <p data-i18n="install.libraries.text">The window is the system's WebKitGTK view. To build, its development files, and Rust through rustup: the repository pins its version, which rustup fetches by itself.</p>
@@ -348,6 +358,24 @@
               <h3 data-i18n="install.open.title">Open a file</h3>
               <p data-i18n="install.open.text">From the launcher, a file manager or a terminal, which gets its prompt back at once. uninstall.sh takes it all away again, keeping your settings.</p>
               <pre class="shell"><span class="prompt">$ </span>csview sales.csv</pre>
+            </li>
+          </ol>
+          <ol class="steps" id="install-windows" role="tabpanel" aria-labelledby="platform-windows" hidden>
+            <li>
+              <h3 data-i18n="install.windows.needs.title">Nothing to install first</h3>
+              <p data-i18n="install.windows.needs.text">Windows 10 or 11, on x64 or on ARM64. The window is WebView2, which comes with Windows; there is no runtime to fetch.</p>
+            </li>
+            <li>
+              <h3 data-i18n="install.windows.download.title">Download the installer</h3>
+              <p data-i18n="install.windows.download.text">It installs for you alone, with no administrator: in %LOCALAPPDATA%\Programs\csview, with a Start menu entry and an uninstaller. Or take the plain .exe and run it from anywhere.</p>
+              <p class="downloads">
+                <a class="download primary" href="https://github.com/marcos-venicius/csview/releases/latest/download/csview-setup-x64.exe" data-i18n="install.windows.installer">Installer (x64)</a>
+                <a class="download" href="https://github.com/marcos-venicius/csview/releases/latest/download/csview-windows-x64.exe" data-i18n="install.windows.exe">Plain .exe</a>
+              </p>
+            </li>
+            <li>
+              <h3 data-i18n="install.windows.open.title">Open a file</h3>
+              <p data-i18n="install.windows.open.text">csview is in the Open with menu of CSV and TSV files. Windows lets no installer pick the default app: choose csview once with "Always" and a double click opens it from then on.</p>
             </li>
           </ol>
         </div>

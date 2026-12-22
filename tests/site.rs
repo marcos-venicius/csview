@@ -175,8 +175,15 @@ const ADDRESS: &str = "https://marcos-venicius.github.io/csview/";
 /// The repository the install steps clone (FR-70, NFR-04).
 const REPOSITORY: &str = "https://github.com/marcos-venicius/csview.git";
 
-/// Nothing on the site is fetched from elsewhere (FR-70); the one address
-/// it names, its own, only says where it lives.
+/// Where the Windows downloads are (NFR-12): the files of the latest
+/// release, which the install section links to.
+const DOWNLOADS: [&str; 2] = [
+    "https://github.com/marcos-venicius/csview/releases/latest/download/csview-setup-x64.exe",
+    "https://github.com/marcos-venicius/csview/releases/latest/download/csview-windows-x64.exe",
+];
+
+/// Nothing on the site is fetched from elsewhere (FR-70); its own address
+/// only says where it lives, and the downloads are links to follow.
 #[test]
 fn the_site_fetches_nothing_from_elsewhere() {
     let outside =
@@ -188,7 +195,10 @@ fn the_site_fetches_nothing_from_elsewhere() {
         "docs/dom/site.js",
         "docs/lib/site.js",
     ] {
-        let text = read(file).replace(&format!("href=\"{ADDRESS}\""), "");
+        let mut text = read(file).replace(&format!("href=\"{ADDRESS}\""), "");
+        for download in DOWNLOADS {
+            text = text.replace(&format!("href=\"{download}\""), "");
+        }
         assert!(
             outside.find(&text).is_none(),
             "{file} reaches outside the site"
@@ -198,7 +208,7 @@ fn the_site_fetches_nothing_from_elsewhere() {
 
 /// Every absolute address the site gives, for search engines and for links
 /// shared (FR-74), is its own, but for the repository the install steps
-/// clone.
+/// clone and the Windows downloads.
 #[test]
 fn the_site_names_only_its_own_address() {
     let absolute = Regex::new(r#"https?://[^"\s<]+"#).unwrap();
@@ -210,6 +220,7 @@ fn the_site_names_only_its_own_address() {
             .filter(|address| {
                 !address.starts_with(ADDRESS)
                     && *address != REPOSITORY
+                    && !DOWNLOADS.contains(address)
                     && !address.starts_with("https://schema.org")
                     && !address.starts_with("http://www.sitemaps.org/schemas/")
             })

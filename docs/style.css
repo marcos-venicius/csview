@@ -1092,3 +1092,83 @@ kbd {
   color: var(--dim);
   user-select: none;
 }
+
+/* Linux or Windows (NFR-12): tabs over the steps, the visitor's system
+   chosen first. */
+.platforms {
+  display: flex;
+  gap: 6px;
+  margin: 28px 0 0;
+}
+
+.platform {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.platform:hover {
+  color: var(--fg);
+}
+
+.platform[aria-selected="true"] {
+  border-color: var(--edge);
+  background: var(--panel);
+  color: var(--fg);
+}
+
+.platform-icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Each system's steps, under the tabs. */
+#install .platforms ~ .steps {
+  margin-top: 18px;
+}
+
+.steps[hidden] {
+  display: none;
+}
+
+.steps .downloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.download {
+  display: inline-block;
+  padding: 8px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--fg);
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.download:hover {
+  border-color: var(--accent);
+}
+
+.download.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+}
