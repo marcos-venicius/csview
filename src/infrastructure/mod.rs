@@ -5,6 +5,7 @@
 //!
 //! Only `main.rs` wires these in; no inner layer imports them.
 
+pub mod appdata;
 pub mod atomic_file;
 pub mod mapped_file;
 pub mod sample;

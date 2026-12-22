@@ -199,6 +199,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn keeps_the_permissions_of_the_file_it_replaces() -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let folder = TempPath::new();
@@ -224,8 +225,43 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_read_only_file_read_only() -> io::Result<()> {
+        let folder = TempPath::new();
+        let path = folder.0.join("data.csv");
+        fs::create_dir_all(&folder.0)?;
+        fs::write(&path, b"old")?;
+        let mut permissions = fs::metadata(&path)?.permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions)?;
+        write_atomically(&path, b"new")?;
+        assert_eq!(fs::read(&path)?, b"new");
+        assert!(fs::metadata(&path)?.permissions().readonly());
+        Ok(())
+    }
+
+    /// The file a document is read from stays mapped while it is saved
+    /// over (FR-50): the save replaces it, and what was mapped still reads
+    /// as it was. On Windows this is what a rename onto an open file has
+    /// to allow.
+    #[test]
+    fn replaces_a_file_that_is_open_and_mapped() -> io::Result<()> {
+        use crate::application::ports::ByteSource;
+        use crate::infrastructure::mapped_file::MappedFile;
+
+        let folder = TempPath::new();
+        let path = folder.0.join("data.csv");
+        fs::create_dir_all(&folder.0)?;
+        fs::write(&path, b"a,b\n1,2\n")?;
+        let mapped = MappedFile::open(&path)?;
+        write_atomically(&path, b"a,b\n3,4\n")?;
+        assert_eq!(fs::read(&path)?, b"a,b\n3,4\n");
+        assert_eq!(mapped.bytes(), b"a,b\n1,2\n");
+        assert_eq!(names_in(&folder.0)?, ["data.csv"]);
+        Ok(())
+    }
+
+    #[test]
     fn tells_a_file_that_can_be_written() -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         let folder = TempPath::new();
         fs::create_dir_all(&folder.0)?;
         let path = folder.0.join("data.csv");
@@ -233,7 +269,9 @@ mod tests {
         fs::write(&path, b"data")?;
         assert!(can_write(&path));
         assert_eq!(fs::read(&path)?, b"data", "left as it was");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o444))?;
+        let mut permissions = fs::metadata(&path)?.permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions)?;
         assert!(!can_write(&path));
         Ok(())
     }

@@ -26,12 +26,13 @@ Both the application and the binary are called **`csview`**.
   keeping the settings and recent files.
 - **NFR-04a** Icon: `assets/csview.svg` (256×256), a white comma on the `mark` blue
   (`#1f6feb`). It follows the rules of the `mark` icon: flat, no gradient or shadow, just
-  one `<rect>` and one `<path>`. The PNG for the `.desktop` file is drawn from the SVG by
-  `scripts/icon-png.sh` and is also kept in the repository, so installing needs no
+  one `<rect>` and one `<path>`. The PNG for the `.desktop` file and the `.ico` for
+  Windows (NFR-12), which holds the sizes 16 to 256, are drawn from the SVG by
+  `scripts/icons.sh` and kept in the repository, so building and installing need no
   image tool.
 - **NFR-05** Every new dependency needs an explicit reason, as in `mark`.
 - **NFR-05a** License: MIT, the same as `mark`, in `LICENSE` at the root and declared in
-  `Cargo.toml`.
+  `Cargo.toml`. The Windows `.exe` names it in its properties (NFR-12).
 - **NFR-11** **Checks in the repository**, which every change passes (how to work with
   them is in `CLAUDE.md`):
   - a `commit-msg` hook that enforces Conventional Commits and refuses AI attribution,
@@ -49,17 +50,31 @@ Both the application and the binary are called **`csview`**.
   - An Inno Setup installer, `csview-setup-x64.exe`, installs for the current user only,
     with no administrator prompt: under `%LOCALAPPDATA%\Programs\csview`, with a Start
     Menu entry, an uninstaller, and csview in "Open with" for `.csv` and `.tsv` files
-    without taking over the default application, which the user picks once.
-  - The port is checked by the pipeline (NFR-13) on a Windows machine: it builds, runs
-    `csview --version`, and reads the `.exe`'s headers for the runtime, the loader, the
-    subsystem and the icon.
+    without taking over the default application, which the user picks once. The installer
+    speaks English and Brazilian Portuguese, following Windows' language.
+  - Started from a terminal, csview never holds it, being a GUI program (FR-01);
+    `--help`, `--version` and the errors before the window opens are printed in the
+    console it was started from. `--foreground` changes nothing there.
+  - The settings are kept in `%APPDATA%\csview\config.toml` and the state (recent files,
+    zoom, window size) in `%LOCALAPPDATA%\csview\` (FR-62).
+  - The open and save dialogs are Windows' own, with the same CSV and TSV filter as on
+    Linux. Copied cells stay on the clipboard once csview has closed, which Windows does
+    by itself (FR-44).
+  - The port is checked by the pipeline (NFR-13) on a Windows machine: the tests pass,
+    it builds, runs `csview --version`, and reads the `.exe`'s headers for the runtime,
+    the loader, the subsystem and the icon. The installer is built too, and the binary
+    and the installer are kept with each run for 1 day, so that a pull request can be
+    tried on Windows before it is merged.
   - The project website's install section offers Linux and Windows, Windows through the
     latest release's downloads.
 - **NFR-13** **Continuous integration and releases**, in the same form as `mark`, on
   GitHub Actions:
   - On every push to `main`, the repository's checks (NFR-11) run on Linux, as
     `scripts/check.sh --no-mutants` (mutation testing, scoped to a change, stays a local
-    step before committing), and the Windows build and its checks run on Windows.
+    step before committing), and the Windows build and its checks run on Windows. Both
+    run on every pull request too. A change that only touches Markdown files at the
+    root, `LICENSE`, `.gitignore` or the website (`docs/`) does not run the Windows
+    build.
   - Versions follow Semantic Versioning, written in `Cargo.toml`. Changes are recorded in
     `CHANGELOG.md` under `## Unreleased` as they are made. A release, made only when the
     user asks for it, renames that heading to `## X.Y.Z — YYYY-MM-DD`, sets the version
@@ -338,6 +353,9 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
   - Copy and paste work on the selected cells without opening the editor, for one cell or
     a range; paste reads the system clipboard, so text copied in another program pastes
     too.
+  - Copied cells can still be pasted after csview closes. On Linux, where the clipboard
+    is served by the program that copied, csview then stays running without a window
+    until another program takes the clipboard over; Windows keeps a copy by itself.
   - Paste fills the rows shown, in the order shown, skipping the rows a filter hides.
   - One value pasted over a selection fills every selected cell, however many. A block
     pasted over a larger selection that holds it a whole number of times, in rows and in
@@ -484,7 +502,9 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
     (FR-04), then these defaults, then detection.
 - **FR-61** Changes take effect immediately, without restarting, in all tabs.
 - **FR-62** Settings are stored in `~/.config/csview/config.toml`. Recent files, zoom and
-  window size are stored in `~/.local/state/csview/`.
+  window size are stored in `~/.local/state/csview/`. Both follow `XDG_CONFIG_HOME` and
+  `XDG_STATE_HOME` when set. On Windows, they are under `%APPDATA%\csview\` and
+  `%LOCALAPPDATA%\csview\` (NFR-12).
 - **FR-63** The Sereno palettes are the same as in Helix and `mark` (CSS variables from
   `mark/src/assets/style.css`). The accent color (active cell, selection) is each
   palette's `function` and `sel`.
