@@ -1,0 +1,10 @@
+# Every text file is checked out with LF line ends, Windows included: the
+# page's files are embedded in the binary as they are checked out, and the
+# tests compare them, so a Windows build must see the same bytes as a
+# Linux one (NFR-12).
+* text=auto eol=lf
+
+# Binary files, never converted.
+*.png binary
+*.ico binary
+*.woff2 binary

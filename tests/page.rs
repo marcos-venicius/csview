@@ -35,12 +35,14 @@ fn every_page_file_is_served() {
     let page = root().join(PAGE);
     let mut expected = BTreeSet::new();
     for file in files_under(&page) {
+        // As served: joined with `/` on every system.
         let relative = file
             .strip_prefix(&page)
             .unwrap()
-            .to_str()
-            .unwrap()
-            .to_owned();
+            .components()
+            .map(|part| part.as_os_str().to_str().unwrap())
+            .collect::<Vec<_>>()
+            .join("/");
         let name = file.file_name().unwrap().to_str().unwrap();
         let skipped = relative == "index.html"
             || relative.starts_with("i18n/")
