@@ -23,6 +23,7 @@ use wry::{DragDropEvent, WebView, WebViewBuilder};
 
 use super::choices::TypeChoice;
 use super::clipboard::Ownership;
+use super::desktop;
 use super::drop::{self, Dropped};
 use super::filters::{self, FilterRequest, Problem};
 use super::finds::FindRequest;
@@ -61,10 +62,6 @@ const REVEAL_ANYWAY: Duration = Duration::from_secs(5);
 /// How often the page hears how indexing is going, and rows it asked for
 /// before indexing reached them are tried again.
 const TICK: Duration = Duration::from_millis(100);
-
-/// File name extensions the file chooser offers first, in both cases since
-/// GTK's patterns are case-sensitive.
-const CSV_PATTERNS: &[&str] = &["*.csv", "*.CSV", "*.tsv", "*.TSV"];
 
 /// Everything the window needs to start.
 pub struct Launch {
@@ -455,7 +452,7 @@ impl App {
         if !self.answered || !self.window.is_visible() || self.window.is_minimized() {
             return;
         }
-        let (width, height) = restorable_size(&self.window);
+        let (width, height) = desktop::restorable_size(&self.window);
         if width < 1.0 || height < 1.0 {
             return;
         }
@@ -470,7 +467,7 @@ impl App {
 
     /// Asks the desktop for a file and opens it.
     fn pick(&mut self) {
-        if let Some(path) = pick_file(&self.window, &self.strings) {
+        if let Some(path) = desktop::pick_file(&self.window, &self.strings) {
             self.open_all(&[path]);
         }
     }
@@ -743,7 +740,7 @@ impl App {
             || PathBuf::from(format!("{}.csv", sheet.name(&self.strings))),
             Path::to_owned,
         );
-        let path = pick_save_file(&self.window, &self.strings, &current)?;
+        let path = desktop::pick_save_file(&self.window, &self.strings, &current)?;
         let path = std::path::absolute(&path).unwrap_or(path);
         let elsewhere = self.tabs.iter().any(|other| {
             other.id() != tab
@@ -1485,18 +1482,15 @@ impl App {
     ) {
         let Some(text) = text else {
             // The clipboard answers later; its text comes back as a paste.
-            use gtk::gdk;
             let proxy = self.proxy.clone();
-            gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).request_text(move |_, text| {
-                if let Some(text) = text {
-                    let message = Message::Paste {
-                        tab,
-                        range,
-                        text: Some(text.to_owned()),
-                        unheld: None,
-                    };
-                    proxy.send_event(UserEvent::Page(message)).ok();
-                }
+            desktop::request_text(&self.window, move |text| {
+                let message = Message::Paste {
+                    tab,
+                    range,
+                    text: Some(text),
+                    unheld: None,
+                };
+                proxy.send_event(UserEvent::Page(message)).ok();
             });
             return;
         };
@@ -1585,25 +1579,19 @@ impl App {
     /// Puts `text` on the clipboard from here, so that the window can tell
     /// when another program takes it over (see clipboard.rs).
     fn put_on_clipboard(&self, text: String) {
-        use gtk::gdk;
-
+        // Where the clipboard keeps its own copy, there is nothing to
+        // follow.
+        if desktop::CLIPBOARD_OUTLIVES {
+            desktop::put_text(&self.window, text, ());
+            return;
+        }
         let copy = self.clipboard.claim();
         let guard = Released {
             ownership: Rc::clone(&self.clipboard),
             copy,
             proxy: self.proxy.clone(),
         };
-        let targets: Vec<_> = ["UTF8_STRING", "text/plain;charset=utf-8", "STRING", "TEXT"]
-            .into_iter()
-            .map(|target| gtk::TargetEntry::new(target, gtk::TargetFlags::empty(), 0))
-            .collect();
-        let clipboard = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
-        clipboard.set_with_data(&targets, move |_, selection, _| {
-            // Held here only to be dropped along with the closure, which GTK
-            // does when the clipboard stops being csview's.
-            let _ = &guard;
-            selection.set_text(&text);
-        });
+        desktop::put_text(&self.window, text, guard);
     }
 
     /// Whether the process ends as the window closes. Not while cells
@@ -1768,31 +1756,7 @@ fn build_webview(
         // The page never leaves itself.
         .with_navigation_handler(move |url| url.starts_with(&origin))
         .with_url(protocol::url("/"));
-    attach(builder, window)
-}
-
-/// Puts the webview into the window through GTK's own container: wry's
-/// generic builder only accepts an X11 handle, so it fails on a native
-/// Wayland session (which `GDK_BACKEND=x11` would hide).
-fn attach(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
-    use tao::platform::unix::WindowExtUnix;
-    use wry::WebViewBuilderExtUnix;
-
-    match window.default_vbox() {
-        Some(vbox) => builder.build_gtk(vbox),
-        None => builder.build_gtk(window.gtk_window()),
-    }
-}
-
-/// The window's size as `set_inner_size` takes it back. Not tao's
-/// `inner_size`, which on GTK includes the shadows of client-side
-/// decorations and would grow the window on every run.
-fn restorable_size(window: &Window) -> (f64, f64) {
-    use gtk::prelude::GtkWindowExt;
-    use tao::platform::unix::WindowExtUnix;
-
-    let (width, height) = window.gtk_window().size();
-    (f64::from(width), f64::from(height))
+    desktop::attach(builder, window)
 }
 
 /// Tabs being closed once their changes are saved or dropped (FR-12).
@@ -1812,102 +1776,4 @@ fn file_name(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
-}
-
-/// Asks the desktop where to save a file, starting at `current`. Blocking,
-/// as [`pick_file`] is. `None` when the user cancels.
-fn pick_save_file(window: &Window, strings: &Strings, current: &Path) -> Option<PathBuf> {
-    use gtk::prelude::{FileChooserExt, FileExt, NativeDialogExt};
-    use tao::platform::unix::WindowExtUnix;
-
-    let dialog = gtk::FileChooserNative::builder()
-        .title(strings.text("dialog.save_title"))
-        .action(gtk::FileChooserAction::Save)
-        .accept_label(strings.text("dialog.save"))
-        .cancel_label(strings.text("dialog.cancel"))
-        .modal(true)
-        .build();
-    dialog.set_transient_for(Some(window.gtk_window()));
-    dialog.set_do_overwrite_confirmation(true);
-    if let Some(folder) = current
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty())
-    {
-        dialog.set_current_folder(folder);
-    }
-    dialog.set_current_name(&file_name(current));
-    let picked = match dialog.run() {
-        gtk::ResponseType::Accept => dialog.file().and_then(|file| file.path()),
-        _ => None,
-    };
-    dialog.destroy();
-    picked
-}
-
-/// Asks the desktop for a file: the portal's chooser where there is one.
-/// Blocking, in a nested GTK loop, which is tao's own loop on Linux. `None`
-/// when the user cancels.
-fn pick_file(window: &Window, strings: &Strings) -> Option<PathBuf> {
-    use gtk::prelude::{FileChooserExt, FileExt, NativeDialogExt};
-    use tao::platform::unix::WindowExtUnix;
-
-    let dialog = gtk::FileChooserNative::builder()
-        .title(strings.text("dialog.open_title"))
-        .action(gtk::FileChooserAction::Open)
-        .accept_label(strings.text("dialog.open"))
-        .cancel_label(strings.text("dialog.cancel"))
-        .modal(true)
-        .build();
-    dialog.set_transient_for(Some(window.gtk_window()));
-
-    let csv = gtk::FileFilter::new();
-    csv.set_name(Some(strings.text("dialog.filter_csv")));
-    for pattern in CSV_PATTERNS {
-        csv.add_pattern(pattern);
-    }
-    dialog.add_filter(csv);
-    let everything = gtk::FileFilter::new();
-    everything.set_name(Some(strings.text("dialog.filter_all")));
-    everything.add_pattern("*");
-    dialog.add_filter(everything);
-
-    let picked = match dialog.run() {
-        gtk::ResponseType::Accept => dialog.file().and_then(|file| file.path()),
-        _ => None,
-    };
-    dialog.destroy();
-    picked
-}
-
-/// Hands the terminal back to the shell and keeps running (FR-01).
-///
-/// Called after the arguments are checked, so mistakes still reach the
-/// terminal, and before any thread starts or GTK is touched: forking past
-/// either leaves the child holding locks nobody will release. stderr stays
-/// attached when it is a terminal, so a window that fails to open still says
-/// why; otherwise it is closed too, so that `csview a.csv | cat` does not hang.
-#[allow(unsafe_code)]
-pub fn detach() {
-    // SAFETY: the process is single-threaded here, and the child only calls
-    // async-signal-safe functions before carrying on.
-    unsafe {
-        match libc::fork() {
-            // Could not fork: staying in the foreground beats not opening.
-            -1 => return,
-            0 => {}
-            _ => libc::_exit(0),
-        }
-        libc::setsid();
-        let devnull = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
-        if devnull >= 0 {
-            libc::dup2(devnull, libc::STDIN_FILENO);
-            libc::dup2(devnull, libc::STDOUT_FILENO);
-            if libc::isatty(libc::STDERR_FILENO) != 1 {
-                libc::dup2(devnull, libc::STDERR_FILENO);
-            }
-            if devnull > libc::STDERR_FILENO {
-                libc::close(devnull);
-            }
-        }
-    }
 }

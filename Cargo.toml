@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 description = "A fast desktop viewer and editor for very large CSV files."
+license = "MIT"
 publish = false
 
 # Every dependency carries the reason it is here, and the next one has to earn
@@ -44,6 +45,30 @@ libc = "0.2.189"
 # desktop's file chooser.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18.2"
+
+# Nothing new is compiled: notify already builds windows-sys 0.61 on Windows.
+# The features are declarations of what csview calls (NFR-12): the common
+# file dialogs, the clipboard (DataExchange, Memory, Ole for its text
+# format), and the console a GUI program borrows to print (Console,
+# FileSystem, Security for the null attributes CreateFileW takes).
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61.2"
+features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_UI_Controls_Dialogs",
+]
+
+# Puts the icon into csview.exe as a Win32 resource, which Cargo cannot
+# (see build.rs). Build-time only and Windows only: nothing of it is linked
+# into the program, and nothing of it compiles on Linux.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.31"
 
 [lints.rust]
 unsafe_code = "deny"

@@ -1,0 +1,153 @@
+# Builds csview for Windows and checks it (NFR-12): the tests, the build, the
+# smoke test, the headers and the installer. On a pull request and on a push
+# to main that is all; the binary and the installer are kept as the run's
+# artifacts, to be downloaded and tried.
+name: windows
+
+on:
+  push:
+    branches: [main]
+    # None of these reaches the .exe, so building for one of them proves
+    # nothing. A push touching one of these and something else still builds.
+    paths-ignore:
+      - "*.md"
+      - LICENSE
+      - .gitignore
+      - docs/**
+  pull_request:
+    paths-ignore:
+      - "*.md"
+      - LICENSE
+      - .gitignore
+      - docs/**
+  workflow_dispatch:
+
+# One run per branch: a newer push makes the older build pointless.
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Without this the .exe imports VCRUNTIME140.dll and only starts where the
+  # VC++ redistributable is installed. With it, it needs nothing but Windows.
+  RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins the compiler; rustup installs it on first use.
+      - name: Show the toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache the build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: windows-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: windows-cargo-
+
+      # The same tests as on Linux, on Windows' file system: paths, renames
+      # over open files, the folders settings are kept in.
+      - name: Test
+        run: cargo test
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Rename
+        run: Copy-Item target/release/csview.exe csview-windows-x64.exe
+        shell: pwsh
+
+      # A GUI-subsystem program is not waited for by the shell, so it is
+      # started and waited for here; the redirected output also checks that
+      # borrowing the console left the shell's handle alone.
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $csview = Start-Process ./csview-windows-x64.exe -ArgumentList '--version' `
+            -Wait -PassThru -NoNewWindow -RedirectStandardOutput version.txt
+          if ($csview.ExitCode -ne 0) {
+            Write-Error "csview --version exited with $($csview.ExitCode)"
+            exit 1
+          }
+          $version = (Get-Content version.txt -Raw).Trim()
+          if ($version -notmatch '^csview \d+\.\d+\.\d+$') {
+            Write-Error "csview --version printed '$version'"
+            exit 1
+          }
+          Write-Output $version
+          "CSVIEW_VERSION=$($version -replace '^csview ', '')" >> $env:GITHUB_ENV
+
+      # The static CRT and the static WebView2 loader only show on a machine
+      # missing the files, which this runner is not: so the imports are read.
+      # The subsystem and the icon come out of the same binary.
+      - name: Read the headers
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find '**\Hostx64\x64\dumpbin.exe' |
+            Select-Object -First 1
+          if (-not $dumpbin) {
+            Write-Error "dumpbin not found, cannot read the headers"
+            exit 1
+          }
+          $stowaways = & $dumpbin /dependents csview-windows-x64.exe |
+            Select-String -Pattern 'WebView2Loader|VCRUNTIME'
+          if ($stowaways) {
+            Write-Error "The binary depends on files that are not part of Windows:`n$stowaways"
+            exit 1
+          }
+          Write-Output "Needs nothing but Windows."
+          $subsystem = & $dumpbin /headers csview-windows-x64.exe |
+            Select-String -Pattern 'subsystem \(Windows'
+          if ("$subsystem" -notmatch 'Windows GUI') {
+            Write-Error "Not a GUI binary: $subsystem"
+            exit 1
+          }
+          Write-Output "Windows GUI subsystem."
+          # build.rs only warns when the icon cannot be embedded; this is
+          # where a missing icon fails.
+          $resources = & $dumpbin /headers csview-windows-x64.exe |
+            Select-String -Pattern '\.rsrc'
+          if (-not $resources) {
+            Write-Error "The binary carries no resources, so no icon."
+            exit 1
+          }
+          Write-Output "Icon embedded."
+
+      # Inno Setup 6 comes with the windows-latest image.
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            Write-Error "Inno Setup is not on this runner: $iscc"
+            exit 1
+          }
+          & $iscc /DCsviewVersion=$env:CSVIEW_VERSION windows\csview.iss
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "ISCC exited with $LASTEXITCODE"
+            exit 1
+          }
+          Copy-Item windows/Output/csview-setup-x64.exe csview-setup-x64.exe
+
+      - name: Keep the binary and the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: csview-windows-x64
+          path: |
+            csview-windows-x64.exe
+            csview-setup-x64.exe
+          retention-days: 1

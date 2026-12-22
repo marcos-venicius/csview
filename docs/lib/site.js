@@ -71,6 +71,18 @@ export function tilt(x, y, width, height) {
   };
 }
 
+/** The systems the install section has a tab for, the first one the fallback. */
+export const PLATFORMS = ["linux", "windows"];
+
+/**
+ * The install tab the site opens on (NFR-12): Windows for a browser that
+ * says it runs there, else Linux. A wrong guess costs one click.
+ * @param {string} userAgent
+ */
+export function platformOf(userAgent) {
+  return userAgent.includes("Windows") ? "windows" : PLATFORMS[0];
+}
+
 /** `value` to two decimal places, with no negative zero. */
 function round(value) {
   const rounded = Math.round(value * 100) / 100;

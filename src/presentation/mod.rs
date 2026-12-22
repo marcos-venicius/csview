@@ -6,6 +6,8 @@ pub mod choices;
 pub mod cli;
 pub mod clipboard;
 pub mod columnview;
+#[cfg(any(target_os = "linux", windows))]
+pub mod desktop;
 pub mod drop;
 pub mod filters;
 pub mod finds;
@@ -17,5 +19,5 @@ pub mod sheet;
 pub mod shortcuts;
 pub mod sorts;
 pub mod view;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod window;

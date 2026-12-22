@@ -4,7 +4,7 @@
 // only reads the page and writes it. The page is whole without it: English,
 // the desktop's palette, everything shown.
 
-import { pickLanguage, pickTheme, THEMES, textOf, tilt } from "../lib/site.js";
+import { pickLanguage, pickTheme, platformOf, THEMES, textOf, tilt } from "../lib/site.js";
 
 const THEME_KEY = "csview.site.theme";
 const LANGUAGE_KEY = "csview.site.language";
@@ -158,6 +158,40 @@ for (const button of document.querySelectorAll("[data-language]")) {
   button.addEventListener("click", () => setLanguage(button.dataset.language, true));
 }
 setLanguage(pickLanguage(stored(LANGUAGE_KEY), navigator.languages ?? []), false);
+
+// -------------------------------------------------------------- platform
+
+// The install section's tabs, Linux or Windows (NFR-12), opened on the
+// visitor's system. Arrow keys move between them, as in any tab list.
+const platformTabs = [...document.querySelectorAll("[data-platform]")];
+
+function showPlatform(tab) {
+  for (const other of platformTabs) {
+    const chosen = other === tab;
+    other.setAttribute("aria-selected", String(chosen));
+    other.tabIndex = chosen ? 0 : -1;
+    document.getElementById(other.getAttribute("aria-controls")).hidden = !chosen;
+  }
+}
+
+for (const tab of platformTabs) {
+  tab.addEventListener("click", () => showPlatform(tab));
+  tab.addEventListener("keydown", (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (step) {
+      const at = platformTabs.indexOf(tab);
+      const next = platformTabs[(at + step + platformTabs.length) % platformTabs.length];
+      showPlatform(next);
+      next.focus();
+    }
+  });
+}
+const visitorTab = platformTabs.find(
+  (tab) => tab.dataset.platform === platformOf(navigator.userAgent),
+);
+if (visitorTab) {
+  showPlatform(visitorTab);
+}
 
 // ---------------------------------------------------------------- motion
 
