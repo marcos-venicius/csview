@@ -447,7 +447,8 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 - **FR-70** A website that presents csview, in the spirit of `mark`'s (`~/tools/mark/docs`)
   but more modern: its features, examples and screenshots of the app.
   - It is static files in `docs/`, with no build step, served later by GitHub Pages from
-    `main` → `/docs` once the repository is on GitHub (the owner's step). Nothing is
+    `main` → `/docs` once the repository `marcos-venicius/csview` is on GitHub (the
+    owner's step). Nothing is
     fetched from elsewhere: no CDN, analytics or font service.
   - At the top, a window of csview rebuilt in HTML, which follows the theme chosen on the
     site; further down, real screenshots of the app, taken on the desktop.
@@ -464,6 +465,11 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
   English like the rest of the repository: what csview is and why it is light, its
   features, screenshots, the measured numbers, how to install, build and use it, its
   shortcuts and how it works.
+- **FR-74** The site is easy to find and to share: a title and description for search
+  engines, structured data about the app, a `robots.txt` and a sitemap, and Open Graph
+  and Twitter card tags whose image is the csview window shown at the top of the page,
+  saved as a picture. The site's address is `https://marcos-venicius.github.io/csview/`
+  (GitHub Pages, repository `csview`), which the links that must be absolute use.
 
 ## 15. Out of scope for v1
 
