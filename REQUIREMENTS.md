@@ -442,7 +442,7 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
   locale (FR-18). All interface text comes from one translation file per language, and no
   text is hardcoded.
 
-## 14. Project website
+## 14. Project website and README
 
 - **FR-70** A website that presents csview, in the spirit of `mark`'s (`~/tools/mark/docs`)
   but more modern: its features, examples and screenshots of the app.
@@ -460,6 +460,10 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 - **FR-72** The site offers the app's themes and languages, chosen on the site. It opens in
   pt-BR when the browser prefers Portuguese and in en-US otherwise; a switcher changes it,
   and the choice is kept in the browser.
+- **FR-73** A detailed `README.md` that presents the project and makes the case for it, in
+  English like the rest of the repository: what csview is and why it is light, its
+  features, screenshots, the measured numbers, how to install, build and use it, its
+  shortcuts and how it works.
 
 ## 15. Out of scope for v1
 
