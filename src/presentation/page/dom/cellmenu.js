@@ -1,17 +1,15 @@
-// The menu a right click on the grid opens, under the pointer (FR-36,
-// FR-44): cut, copy, paste, and adding, copying and deleting rows.
+// The menu a right click on the grid opens, under the pointer: on the cells,
+// cut, copy, paste, and adding, copying and deleting rows (FR-36, FR-44); on
+// a title, adding, copying, deleting and renaming columns (FR-38).
 
-import { cellMenu } from "../lib/cellmenu.js";
 import { keyOf } from "../lib/keys.js";
 
 const $ = (id) => document.getElementById(id);
 
 export class CellMenu {
-  /**
-   * @param {(action: string) => void} run does what an item says
-   */
-  constructor(run) {
-    this.run = run;
+  constructor() {
+    /** Does what an item of the menu open says. */
+    this.run = () => {};
     const menu = $("cell-menu");
     menu.addEventListener("click", (event) => {
       const item = event.target.closest("button");
@@ -38,11 +36,15 @@ export class CellMenu {
     return !$("cell-menu").hidden;
   }
 
-  /** Opens at `x`, `y`, with the items `cellMenu` makes of the rest. */
-  show(x, y, t, rows, count, locked, shortcuts) {
+  /**
+   * Opens at `x`, `y` with `items`, as lib/cellmenu.js and lib/columns.js
+   * make them; `run` does what the one clicked says.
+   */
+  show(x, y, items, run) {
+    this.run = run;
     const menu = $("cell-menu");
     menu.replaceChildren(
-      ...cellMenu(t, rows, count, locked, shortcuts).map((item) => {
+      ...items.map((item) => {
         if (!item) {
           const line = document.createElement("hr");
           line.className = "menu-line";

@@ -212,14 +212,39 @@ permission (FR-47).
 **Columns**
 
 - **FR-38** Insert a column to the left or right, delete, rename and duplicate a column.
+  - A right click on a column title opens the column's menu of actions: insert left,
+    insert right, duplicate, delete, rename, and (FR-41, FR-42) hide and freeze. The
+    funnel menu keeps sorting, filtering and the column type, as before.
+  - The actions work on the selected columns when the column clicked is one of them
+    (selected by clicking titles, FR-43), otherwise on that column alone. Insert adds as
+    many empty columns as are selected; duplicate puts a copy of each selected column,
+    with its edits and its title, right after the last one. Delete asks no confirmation;
+    undo brings the columns back, with their edits.
+  - With whole columns selected, `Ctrl+Alt+=` inserts columns to the left and
+    `Ctrl+Alt+-` deletes them, as the shortcut table says; otherwise they act on rows.
+  - A column added has an empty title. Filters, sort and chosen column types follow
+    their columns as columns move; those of a deleted column are dropped. The selection
+    is cleared when the columns change.
+  - On save, every row is written in the new column order. A row shorter than the
+    header (ragged) keeps the fields it has, moved with their columns, with empty fields
+    only where a later field needs them; fields past the header's last column stay at the
+    end of their row.
+  - In a read-only file (FR-47) the actions that change the file are off.
 - **FR-39** **Reorder columns by dragging the header.** The new order is written to the
-  file on save.
+  file on save. Dragging moves the selected columns when the dragged one is among them,
+  otherwise that column alone; undo puts them back.
 - **FR-40** **Resize the width** by dragging the header border. Double-clicking fits it to
-  the visible content. Width is view-only.
+  the visible content. Width is view-only and not remembered after the file is closed.
 - **FR-41** **Freeze** the first row (the header, frozen by default) and the first column.
-  View-only.
+  View-only, and not remembered after the file is closed.
 - **FR-42** **Hide and unhide columns.** View-only: a hidden column **stays in the file**
-  on save.
+  on save. Hidden columns are not remembered after the file is closed.
+  - A hidden column is left out of everything done on what is shown: find does not
+    search it, copying a range that spans it copies only the columns shown, and pasting
+    skips it, as with rows a filter hides. A filter already set on it keeps applying.
+
+Column operations are built in two steps: M7a, what changes the file (FR-38, FR-39), and
+M7b, what changes only the view (FR-40, FR-41, FR-42).
 
 **Selection and clipboard**
 

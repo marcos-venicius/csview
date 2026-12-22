@@ -31,6 +31,9 @@ pub struct Description<'a> {
     pub dialect: Dialect,
     /// The header's names, when the file has one.
     pub header: Option<&'a [String]>,
+    /// The key of each column, once the columns were arranged (FR-38):
+    /// otherwise a column's key is its position.
+    pub keys: Option<&'a [usize]>,
     /// How far indexing and the column scan have got.
     pub progress: &'a Progress,
     /// What the column scan found, once done.
@@ -115,6 +118,7 @@ pub fn document(description: &Description<'_>) -> Value {
     let Description {
         dialect,
         header,
+        keys,
         progress,
         found,
         profiles,
@@ -135,6 +139,9 @@ pub fn document(description: &Description<'_>) -> Value {
         .map(|(index, title)| {
             let profile = profiles.map(|profiles| profiles.get(index));
             json!({
+                // As text: the keys of columns added are past the integers a
+                // number of the page holds exactly.
+                "key": keys.map_or(index, |keys| keys.get(index).copied().unwrap_or(index)).to_string(),
                 "title": title,
                 "letter": column_letters(index),
                 "type": profile.map(type_name),
@@ -347,6 +354,7 @@ mod tests {
         Description {
             dialect: DIALECT,
             header: None,
+            keys: None,
             progress,
             found: None,
             profiles: None,
@@ -375,16 +383,16 @@ mod tests {
             json!({
                 "columns": [
                     {
-                        "title": "id", "letter": "A", "type": null, "detected": null,
-                        "format": null, "chosen": false, "options": null,
+                        "key": "0", "title": "id", "letter": "A", "type": null,
+                        "detected": null, "format": null, "chosen": false, "options": null,
                     },
                     {
-                        "title": "nome", "letter": "B", "type": null, "detected": null,
-                        "format": null, "chosen": false, "options": null,
+                        "key": "1", "title": "nome", "letter": "B", "type": null,
+                        "detected": null, "format": null, "chosen": false, "options": null,
                     },
                     {
-                        "title": "C", "letter": "C", "type": null, "detected": null,
-                        "format": null, "chosen": false, "options": null,
+                        "key": "2", "title": "C", "letter": "C", "type": null,
+                        "detected": null, "format": null, "chosen": false, "options": null,
                     },
                 ],
                 "rows": 10,
@@ -410,6 +418,25 @@ mod tests {
                     "lock": "open", "disk": null,
                 },
             })
+        );
+    }
+
+    #[test]
+    fn a_column_is_named_by_its_key_once_arranged() {
+        let progress = progress(250, false);
+        let keys = [2, 1 << 62];
+        let value = document(&Description {
+            keys: Some(&keys),
+            ..plain(&progress)
+        });
+        let keys: Vec<&Value> = (0..3)
+            .map(|index| &value["columns"][index]["key"])
+            .collect();
+        assert_eq!(
+            keys,
+            ["2", "4611686018427387904", "2"]
+                .map(Value::from)
+                .each_ref()
         );
     }
 

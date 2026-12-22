@@ -70,6 +70,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("page/lib/scrolling.js"),
     ),
     ("/lib/editing.js", JS, include_bytes!("page/lib/editing.js")),
+    ("/lib/columns.js", JS, include_bytes!("page/lib/columns.js")),
     ("/lib/diskbar.js", JS, include_bytes!("page/lib/diskbar.js")),
     (
         "/lib/cellmenu.js",

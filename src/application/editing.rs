@@ -9,6 +9,7 @@ use serde::Deserialize;
 use crate::domain::dialect::Encoding;
 use crate::domain::edits::{Change, Edits, RowMask, Written};
 use crate::domain::layout::Moved;
+use crate::domain::order::Order;
 
 /// What to do with an edit holding characters the file's encoding cannot
 /// hold, as the user chose.
@@ -40,6 +41,16 @@ struct Done {
     switched: bool,
 }
 
+/// How a change of columns arranged them: the order before and after,
+/// none for the file's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arranged {
+    /// The order before.
+    pub before: Option<Order>,
+    /// The order after.
+    pub after: Option<Order>,
+}
+
 /// What undoing or redoing a change did: where the change is, and how the
 /// rows it added or deleted moved those shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +59,8 @@ pub struct Undone {
     pub spot: Option<Spot>,
     /// How rows added or deleted moved those shown, as undone or redone.
     pub moved: Option<Moved>,
+    /// How the columns were arranged, as undone or redone.
+    pub arranged: Option<Arranged>,
 }
 
 /// The changes made to one file, and their history.
@@ -219,6 +232,82 @@ impl Editor {
         moved
     }
 
+    /// Adds `count` empty columns at `position` (FR-38), in a file of
+    /// `base`: its columns and the fields of a row with every column of the
+    /// header.
+    pub fn insert_columns(
+        &mut self,
+        position: usize,
+        count: usize,
+        base: (usize, usize),
+    ) -> Option<Arranged> {
+        (count > 0).then(|| {
+            let change = Arc::make_mut(&mut self.edits).insert_columns(position, count, base);
+            self.arranged(change)
+        })
+    }
+
+    /// Deletes the columns at `positions` (FR-38).
+    pub fn delete_columns(
+        &mut self,
+        positions: &[usize],
+        base: (usize, usize),
+    ) -> Option<Arranged> {
+        (!positions.is_empty()).then(|| {
+            let change = Arc::make_mut(&mut self.edits).delete_columns(positions, base);
+            self.arranged(change)
+        })
+    }
+
+    /// Adds, at `at`, a copy of each column at `positions` (FR-38).
+    pub fn duplicate_columns(
+        &mut self,
+        positions: &[usize],
+        at: usize,
+        base: (usize, usize),
+    ) -> Option<Arranged> {
+        (!positions.is_empty()).then(|| {
+            let change = Arc::make_mut(&mut self.edits).duplicate_columns(positions, at, base);
+            self.arranged(change)
+        })
+    }
+
+    /// Moves the columns at `positions` before the column now at `to`
+    /// (FR-39), unless that leaves them where they are.
+    pub fn move_columns(
+        &mut self,
+        positions: &[usize],
+        to: usize,
+        base: (usize, usize),
+    ) -> Option<Arranged> {
+        if positions.is_empty() {
+            return None;
+        }
+        let mut edits = (*self.edits).clone();
+        let change = edits.move_columns(positions, to, base);
+        let Change::Columns { before, after, .. } = &change else {
+            return None;
+        };
+        let same = before.as_ref().map_or_else(
+            || (0..base.0).all(|position| after.key(position) == position),
+            |before| before == after,
+        );
+        if same {
+            return None;
+        }
+        self.edits = Arc::new(edits);
+        Some(self.arranged(change))
+    }
+
+    fn arranged(&mut self, change: Change) -> Arranged {
+        let arranged = arranged(&change).unwrap_or(Arranged {
+            before: None,
+            after: None,
+        });
+        self.record(change, false);
+        arranged
+    }
+
     /// Whether `texts` can be written as `unheld` says: with it, whether
     /// they move the file to UTF-8.
     ///
@@ -300,6 +389,10 @@ impl Editor {
         let undone = Undone {
             spot: spot(&done.change),
             moved: moved(&done.change).map(|moved| moved.back()),
+            arranged: arranged(&done.change).map(|arranged| Arranged {
+                before: arranged.after,
+                after: arranged.before,
+            }),
         };
         self.undone.push(done);
         Some(undone)
@@ -316,6 +409,7 @@ impl Editor {
         let redone = Undone {
             spot: spot(&done.change),
             moved: moved(&done.change),
+            arranged: arranged(&done.change),
         };
         self.done.push(done);
         Some(redone)
@@ -337,7 +431,19 @@ fn moved(change: &Change) -> Option<Moved> {
     match change {
         Change::Rows { moved, .. } => Some(moved.clone()),
         Change::Many(changes) => changes.iter().find_map(moved),
-        Change::Cell { .. } | Change::Fill(_) => None,
+        Change::Cell { .. } | Change::Fill(_) | Change::Columns { .. } => None,
+    }
+}
+
+/// How `change` arranged the columns, if it did.
+fn arranged(change: &Change) -> Option<Arranged> {
+    match change {
+        Change::Columns { before, after, .. } => Some(Arranged {
+            before: before.clone(),
+            after: Some(after.clone()),
+        }),
+        Change::Many(changes) => changes.iter().find_map(arranged),
+        Change::Cell { .. } | Change::Fill(_) | Change::Rows { .. } => None,
     }
 }
 
@@ -348,8 +454,10 @@ fn spot(change: &Change) -> Option<Spot> {
         Change::Fill(block) => block
             .rows()
             .first()
-            .map(|row| Spot::Cell(row, block.columns().start)),
+            .zip(block.columns().first())
+            .map(|(row, &key)| Spot::Cell(row, key)),
         Change::Rows { moved, .. } => moved.first().map(Spot::Row),
+        Change::Columns { .. } => None,
         Change::Many(changes) => changes.first().and_then(spot),
     }
 }
@@ -365,6 +473,61 @@ mod tests {
             .edits()
             .cell(row, column)
             .map(|written| written.text.clone())
+    }
+
+    #[test]
+    fn columns_changed_are_undone_and_redone_with_how_they_moved() {
+        let mut editor = Editor::new(LATIN);
+        let base = (3, 3);
+        assert_eq!(
+            editor.insert_columns(1, 0, base),
+            None,
+            "no column, no change"
+        );
+        assert_eq!(editor.delete_columns(&[], base), None);
+        assert_eq!(editor.duplicate_columns(&[], 0, base), None);
+        assert_eq!(editor.move_columns(&[], 0, base), None);
+        assert_eq!(
+            editor.move_columns(&[1], 1, base),
+            None,
+            "left where it was"
+        );
+        assert_eq!(
+            editor.move_columns(&[1], 2, base),
+            None,
+            "before the next one"
+        );
+        assert!(!editor.can_undo());
+        let inserted = editor.insert_columns(1, 1, base).expect("inserted");
+        assert_eq!(inserted.before, None);
+        assert_eq!(inserted.after.as_ref().map(|order| order.len(3)), Some(4));
+        let moved = editor.move_columns(&[0], 4, base).expect("moved");
+        assert_eq!(moved.before, inserted.after);
+        assert_eq!(
+            editor.move_columns(&[3], 3, base),
+            None,
+            "the last stays last"
+        );
+        editor.delete_columns(&[0], base).expect("deleted");
+        editor.duplicate_columns(&[0], 1, base).expect("duplicated");
+        assert_eq!(editor.edits().columns(3), 4);
+        let undone = editor.undo().expect("undone");
+        assert_eq!(undone.spot, None);
+        assert_eq!(undone.moved, None);
+        let arranged = undone.arranged.expect("arranged");
+        assert_eq!(arranged.after.as_ref().map(|order| order.len(3)), Some(3));
+        assert_eq!(arranged.before.as_ref().map(|order| order.len(3)), Some(4));
+        let redone = editor.redo().expect("redone").arranged.expect("arranged");
+        assert_eq!(redone.after.as_ref().map(|order| order.len(3)), Some(4));
+        while editor.undo().is_some() {}
+        assert_eq!(editor.edits().order(), None);
+        assert!(!editor.is_modified());
+        editor.write(0, 0, "a", None).expect("written");
+        assert_eq!(
+            editor.undo().expect("undone").arranged,
+            None,
+            "no column moved"
+        );
     }
 
     #[test]

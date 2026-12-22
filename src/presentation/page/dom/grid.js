@@ -3,6 +3,7 @@
 // rowcache, navigation, format), where it is tested; this file only applies
 // them to elements.
 
+import { columnsAt, wholeColumns as columnsTaken, dropAt, moves } from "../lib/columns.js";
 import { typedStart } from "../lib/editing.js";
 import { ruleFor } from "../lib/filtermenu.js";
 import {
@@ -46,6 +47,9 @@ import {
 import { wheelZoom, zoomText } from "../lib/zoom.js";
 
 const $ = (id) => document.getElementById(id);
+
+/** How far, in pixels, a title must be dragged before its columns move. */
+const DRAG_START = 5;
 
 /** How long the view settles before Rust hears of it, in milliseconds. */
 const REPORT_AFTER = 250;
@@ -123,6 +127,8 @@ export class Grid {
     this.measuring = false;
     this.pendingLeft = view?.left ?? 0;
     this.widths = [];
+    /** Each column's width, by its key: it follows the column as columns move. */
+    this.widthOf = new Map();
     this.offsets = [0];
     this.measured = false;
     this.focusPending = true;
@@ -192,9 +198,9 @@ export class Grid {
       this.active = { row: Math.min(this.active.row, last), column: this.active.column };
       this.selection = single(this.active);
     }
-    for (const column of doc.columns.slice(this.widths.length)) {
-      this.widths.push(columnWidth(column.title, []));
-    }
+    this.widths = doc.columns.map(
+      (column) => this.widthOf.get(column.key) ?? columnWidth(column.title, []),
+    );
     this.offsets = columnOffsets(this.widths);
     $("start").hidden = true;
     $("editbar").hidden = false;
@@ -226,6 +232,9 @@ export class Grid {
           rows.map((row) => row[index] ?? ""),
         ),
       );
+      this.doc.columns.forEach((column, index) => {
+        this.widthOf.set(column.key, this.widths[index]);
+      });
       this.offsets = columnOffsets(this.widths);
     }
     this.schedule();
@@ -594,6 +603,22 @@ export class Grid {
     };
   }
 
+  /**
+   * Starts dragging the `count` columns from `first` by a title (FR-39):
+   * they go where the button is let go, if the pointer moved.
+   */
+  pressMove(first, count) {
+    this.drag = {
+      kind: "move",
+      first,
+      count,
+      to: null,
+      x: null,
+      y: null,
+      timer: setInterval(() => this.dragScroll(), DRAG_SCROLL),
+    };
+  }
+
   /** The pointer moved during a drag: the other corner goes under it. */
   dragTo(x, y) {
     if (!this.drag || !this.doc) {
@@ -601,6 +626,10 @@ export class Grid {
     }
     this.drag.x = x;
     this.drag.y = y;
+    if (this.drag.kind === "move") {
+      this.dragMove(x);
+      return;
+    }
     const body = $("body").getBoundingClientRect();
     const row = rowAt(this.top, (y - body.top) / this.zoom, this.total);
     const column = columnAt(this.offsets, (x - body.left) / this.zoom + $("body").scrollLeft);
@@ -613,6 +642,25 @@ export class Grid {
     }
   }
 
+  /** Columns dragged by a title: a line shows where they would go. */
+  dragMove(x) {
+    // A hand that shakes a little while clicking is no drag.
+    if (this.drag.to === null && Math.abs(x - this.drag.from) < DRAG_START) {
+      return;
+    }
+    const body = $("body");
+    const edges = body.getBoundingClientRect();
+    const to = dropAt(this.offsets, (x - edges.left) / this.zoom + body.scrollLeft);
+    this.drag.to = to;
+    const line = $("column-drop");
+    line.hidden = !moves(this.drag.first, this.drag.count, to);
+    const header = $("header").getBoundingClientRect();
+    const left = edges.left + (this.offsets[to] - body.scrollLeft) * this.zoom;
+    line.style.left = `${Math.min(Math.max(left, edges.left), edges.right) - 1}px`;
+    line.style.top = `${header.top}px`;
+    line.style.height = `${edges.bottom - header.top}px`;
+  }
+
   /** A drag held past the grid's edge scrolls it that way. */
   dragScroll() {
     const { x, y } = this.drag;
@@ -621,7 +669,8 @@ export class Grid {
     }
     const body = $("body");
     const edges = body.getBoundingClientRect();
-    if (this.drag.kind !== "columns" && (y < edges.top || y > edges.bottom)) {
+    const sideways = this.drag.kind === "columns" || this.drag.kind === "move";
+    if (!sideways && (y < edges.top || y > edges.bottom)) {
       this.top += y < edges.top ? -1 : 1;
     }
     if (this.drag.kind !== "rows" && (x < edges.left || x > edges.right)) {
@@ -634,9 +683,27 @@ export class Grid {
 
   /** The button was let go: the drag ends. */
   release() {
-    if (this.drag) {
-      clearInterval(this.drag.timer);
-      this.drag = null;
+    if (!this.drag) {
+      return;
+    }
+    clearInterval(this.drag.timer);
+    const drag = this.drag;
+    this.drag = null;
+    if (drag.kind !== "move") {
+      return;
+    }
+    $("column-drop").hidden = true;
+    const { first, count, to } = drag;
+    if (to === null) {
+      // No move: a click, which selects the column clicked.
+      this.press("columns", { row: this.selection.end.row, column: drag.clicked }, false);
+      this.release();
+    } else if (moves(first, count, to)) {
+      // The columns stay selected where they went.
+      const start = to < first ? to : to - count;
+      this.active = { row: this.active.row, column: start };
+      this.select({ end: { row: this.active.row, column: start + count - 1 }, whole: "columns" });
+      this.moveColumns?.(first, count, to);
     }
   }
 
@@ -702,6 +769,18 @@ export class Grid {
       const title = event.target.closest(".title");
       if (title && !event.target.closest(".menu-button") && event.button === 0 && this.doc) {
         event.preventDefault();
+        // A title of the whole columns selected drags them (FR-39).
+        const column = Number(title.dataset.column);
+        const selected = columnsTaken(this.selected(), this.selection.whole);
+        const inside =
+          selected && column >= selected.first && column < selected.first + selected.count;
+        if (inside && !event.shiftKey && event.detail === 1 && this.doc.edits.lock === "open") {
+          this.pressMove(selected.first, selected.count);
+          this.drag.clicked = column;
+          this.drag.from = event.clientX;
+          body.focus();
+          return;
+        }
         const row = event.shiftKey ? this.selection.end.row : Math.ceil(this.top);
         const at = {
           row: Math.min(row, Math.max(this.total - 1, 0)),
@@ -723,7 +802,22 @@ export class Grid {
       event.preventDefault();
       const cell = event.target.closest(".cell");
       const number = event.target.closest(".number");
+      const title = event.target.closest(".title");
       if (!this.doc) {
+        return;
+      }
+      // On a title, the menu of its columns (FR-38): those selected whole
+      // when it is one of them, otherwise it alone, which it selects.
+      if (title) {
+        const column = Number(title.dataset.column);
+        const columns = columnsAt(this.selected(), this.selection.whole, column);
+        if (columns.count === 1 && columns.first === column) {
+          const row = Math.min(Math.ceil(this.top), Math.max(this.total - 1, 0));
+          this.active = { row, column };
+          this.select({ end: this.active, whole: "columns" });
+        }
+        body.focus();
+        this.titleMenu?.(event.clientX, event.clientY, columns);
         return;
       }
       // With no row shown, the menu adds the first one.

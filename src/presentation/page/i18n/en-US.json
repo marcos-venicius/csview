@@ -283,9 +283,9 @@
   "close.save": "Save all",
   "action.cut": "Cut the selection",
   "action.paste": "Paste",
-  "action.insert_rows": "Insert rows above",
+  "action.insert_rows": "Insert rows above, or columns to the left with columns selected",
   "action.insert_rows_below": "Insert rows below",
-  "action.delete_rows": "Delete the selected rows",
+  "action.delete_rows": "Delete the selected rows, or the selected columns",
   "action.duplicate_rows": "Duplicate the selected rows",
   "cellmenu.cut": "Cut",
   "cellmenu.copy": "Copy",
@@ -313,5 +313,14 @@
   "disk.keep": "Keep my changes",
   "disk.close": "Close",
   "discard.reload_text": "Reading the file again from disk drops the changes not saved yet.",
-  "discard.reload": "Discard and reload"
+  "discard.reload": "Discard and reload",
+  "columns.not_now": "Wait for the file to finish loading first",
+  "titlemenu.insert_columns": "Insert {count} columns left",
+  "titlemenu.insert_columns_one": "Insert 1 column left",
+  "titlemenu.insert_columns_right": "Insert {count} columns right",
+  "titlemenu.insert_columns_right_one": "Insert 1 column right",
+  "titlemenu.duplicate_columns": "Duplicate {count} columns",
+  "titlemenu.duplicate_columns_one": "Duplicate column",
+  "titlemenu.delete_columns": "Delete {count} columns",
+  "titlemenu.delete_columns_one": "Delete column"
 }

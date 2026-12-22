@@ -16,7 +16,7 @@ use super::view::{self, Description, Editing, Lock};
 use crate::application::counting::{CountProgress, CountRequest, Counting};
 use crate::application::disk::{Disk, Stamp, Watch};
 use crate::application::document::{ColumnProfile, Document, Progress};
-use crate::application::editing::{Editor, Spot, Undone, Unheld};
+use crate::application::editing::{Arranged, Editor, Spot, Undone, Unheld};
 use crate::application::filtering::{FilterProgress, Filtering};
 use crate::application::finding::{FindProgress, Finding, Shown};
 use crate::application::options::FileOptions;
@@ -36,6 +36,7 @@ use crate::domain::edits::{Edits, HEADER, RowMask};
 use crate::domain::filter::Matcher;
 use crate::domain::find::{Finder, Found, Hits, Place, Step};
 use crate::domain::layout::{ADDED, Layout, Moved};
+use crate::domain::order;
 use crate::domain::tally::Tally;
 use crate::domain::tsv::{self, Tsv};
 use crate::domain::types::ColumnType;
@@ -323,13 +324,21 @@ impl Sheet {
         }
         self.sent = Some(sent);
         let profiles = self.profiles();
+        let found = self.found();
         let header = self.header();
+        let edits = self.editor.edits();
+        let keys: Option<Vec<usize>> = edits.order().map(|_| {
+            (0..sent.progress.columns)
+                .map(|position| edits.key(position))
+                .collect()
+        });
         Some(view::document(&Description {
+            keys: keys.as_deref(),
             // The encoding it is to be saved in, once a cell needed UTF-8.
             dialect: self.save_dialect(),
             header: header.as_deref(),
             progress: &sent.progress,
-            found: self.document.profiles(),
+            found: found.as_deref(),
             profiles: profiles.as_deref(),
             choices: &self.choices,
             filter: sent.filter.as_ref(),
@@ -361,7 +370,30 @@ impl Sheet {
     /// the file has been looked at.
     #[must_use]
     pub fn profiles(&self) -> Option<Vec<ColumnProfile>> {
-        choices::effective(self.document.profiles(), &self.choices)
+        choices::effective(self.found().as_deref(), &self.choices)
+    }
+
+    /// The columns' profiles as found in the file, once it has been looked
+    /// at, for the columns as arranged: a column added holds text.
+    fn found(&self) -> Option<Vec<ColumnProfile>> {
+        let found = self.document.profiles()?;
+        let edits = self.editor.edits();
+        if edits.order().is_none() {
+            return Some(found.to_vec());
+        }
+        Some(
+            (0..self.progress().columns)
+                .map(|position| {
+                    edits
+                        .source(position)
+                        .and_then(|field| found.get(field).cloned())
+                        .unwrap_or(ColumnProfile {
+                            kind: ColumnType::Text,
+                            options: None,
+                        })
+                })
+                .collect(),
+        )
     }
 
     /// Whether indexing, the column scan, the filter, the search, a count
@@ -469,11 +501,30 @@ impl Sheet {
         self.editor.edits().layout()
     }
 
-    /// How far indexing has got, the rows counted as arranged.
+    /// How far indexing has got, the rows and the columns counted as
+    /// arranged.
     fn progress(&self) -> Progress {
         let mut progress = self.document.progress();
         progress.rows = self.layout().len(progress.rows);
+        progress.columns = self.editor.edits().columns(self.file_columns());
         progress
+    }
+
+    /// How many columns the file has: those of its longest row, or of its
+    /// header when that is longer.
+    fn file_columns(&self) -> usize {
+        self.document
+            .progress()
+            .columns
+            .max(self.document.header().map_or(0, <[String]>::len))
+    }
+
+    /// The file's columns, and the fields of a row with every column of
+    /// the header, once every row is known: columns cannot change before.
+    fn base(&self) -> Option<(usize, usize)> {
+        let columns = self.file_columns();
+        let full = self.document.header().map_or(columns, <[String]>::len);
+        self.document.progress().complete.then_some((columns, full))
     }
 
     /// The column titles, as the user renamed them (FR-35), when the file
@@ -719,6 +770,93 @@ impl Sheet {
         Outcome::Done
     }
 
+    /// Adds `count` empty columns before the column at `first`, or after
+    /// the `count` columns from it when `right` (FR-38).
+    pub fn insert_columns(&mut self, first: usize, count: usize, right: bool) -> Outcome {
+        let at = if right { first + count } else { first };
+        self.arrange(|editor, base| editor.insert_columns(at, count, base))
+    }
+
+    /// Deletes the `count` columns from `first` (FR-38).
+    pub fn delete_columns(&mut self, first: usize, count: usize) -> Outcome {
+        let positions: Vec<usize> = (first..first + count).collect();
+        self.arrange(|editor, base| editor.delete_columns(&positions, base))
+    }
+
+    /// Adds a copy of the `count` columns from `first` right after them
+    /// (FR-38).
+    pub fn duplicate_columns(&mut self, first: usize, count: usize) -> Outcome {
+        let positions: Vec<usize> = (first..first + count).collect();
+        self.arrange(|editor, base| editor.duplicate_columns(&positions, first + count, base))
+    }
+
+    /// Moves the `count` columns from `first` before the column now at
+    /// `to`, or to the end past the last one (FR-39).
+    pub fn move_columns(&mut self, first: usize, count: usize, to: usize) -> Outcome {
+        let positions: Vec<usize> = (first..first + count).collect();
+        self.arrange(|editor, base| editor.move_columns(&positions, to, base))
+    }
+
+    /// Changes the columns as `change` does, once they can change, and
+    /// carries what follows them along.
+    fn arrange(
+        &mut self,
+        change: impl FnOnce(&mut Editor, (usize, usize)) -> Option<Arranged>,
+    ) -> Outcome {
+        let Some(base) = self.base().filter(|_| !self.locked()) else {
+            return Outcome::NotNow;
+        };
+        if let Some(arranged) = change(&mut self.editor, base) {
+            self.arranged(&arranged);
+        }
+        Outcome::Done
+    }
+
+    /// The columns were arranged as `arranged` says (FR-38, FR-39): the
+    /// filters, the sort and the types chosen follow their columns, those of
+    /// a column gone are dropped, and the filter and the sort run again.
+    fn arranged(&mut self, arranged: &Arranged) {
+        let moves = order::moves(
+            arranged.before.as_ref(),
+            arranged.after.as_ref(),
+            self.file_columns(),
+        );
+        let to = |column: usize| moves.get(column).copied().flatten();
+        self.choices = std::mem::take(&mut self.choices)
+            .into_iter()
+            .filter_map(|(column, choice)| Some((to(column)?, choice)))
+            .collect();
+        self.filters = std::mem::take(&mut self.filters)
+            .into_iter()
+            .filter_map(|filter| {
+                Some(FilterRequest {
+                    column: to(filter.column)?,
+                    ..filter
+                })
+            })
+            .collect();
+        self.sort = std::mem::take(&mut self.sort)
+            .into_iter()
+            .filter_map(|sort| {
+                Some(SortRequest {
+                    column: to(sort.column)?,
+                    ..sort
+                })
+            })
+            .collect();
+        // The filters could all be read before, and each column keeps its
+        // type: they still can.
+        let matcher = self
+            .matcher(self.filters.clone(), self.language)
+            .ok()
+            .flatten();
+        self.set_filter(matcher.clone());
+        self.matcher = matcher;
+        self.sorted = None;
+        self.start_sort();
+        self.changed();
+    }
+
     /// How many rows `range` selects among those shown, once known; none
     /// is `None`.
     /// Whether no row is shown, once every row is known.
@@ -784,10 +922,7 @@ impl Sheet {
         if height == 0 {
             return Ok(Outcome::Done);
         }
-        let columns = self
-            .progress()
-            .columns
-            .max(self.document.header().map_or(0, <[String]>::len));
+        let columns = self.progress().columns;
         let selected_columns = range.last_column - range.first_column + 1;
         // With no row shown, the paste adds its rows at the end.
         let selected_rows = if self.nothing_shown() {
@@ -982,6 +1117,9 @@ impl Sheet {
 
     /// A change was undone or redone, as `undone` says: where it is shown.
     fn undone(&mut self, undone: Option<Undone>) -> Option<(usize, Option<usize>)> {
+        if let Some(arranged) = undone.as_ref().and_then(|undone| undone.arranged.as_ref()) {
+            self.arranged(arranged);
+        }
         match undone.as_ref().and_then(|undone| undone.moved.as_ref()) {
             Some(moved) => self.moved(moved),
             None => self.changed(),
@@ -993,7 +1131,11 @@ impl Sheet {
     /// column, unless it is about whole rows.
     fn place_of(&self, spot: Spot) -> Option<(usize, Option<usize>)> {
         let (position, column) = match spot {
-            Spot::Cell(row, column) => (self.layout().position(row)?, Some(column)),
+            // A cell is kept by its column's key: shown where the column is now.
+            Spot::Cell(row, key) => (
+                self.layout().position(row)?,
+                self.editor.edits().position(key),
+            ),
             Spot::Row(position) => (position, None),
         };
         self.position_of(position).map(|(place, _)| (place, column))
@@ -3019,6 +3161,182 @@ mod tests {
         let none = |first: usize| known(&progress, first, 3).map(|rows| (rows.start, rows.len()));
         assert_eq!(none(12), Some((12, 0)), "none past it");
         assert_eq!(none(usize::MAX), Some((usize::MAX, 0)));
+    }
+
+    /// The titles and the cells of every row the sheet shows.
+    fn table(sheet: &mut Sheet) -> (Vec<String>, Vec<Vec<String>>) {
+        sheet.forget_sent();
+        let description = sheet.update().unwrap();
+        let titles = description["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|column| column["title"].as_str().unwrap().to_owned())
+            .collect();
+        (titles, cells(sheet))
+    }
+
+    #[test]
+    fn columns_change_once_every_row_is_known_in_a_file_that_can_change() {
+        let mut sheet = sheet("a.csv", b"id,n\n1,2\n");
+        assert_eq!(
+            sheet.insert_columns(0, 1, false),
+            Outcome::NotNow,
+            "not indexed yet"
+        );
+        indexed(&sheet);
+        sheet.readonly = true;
+        assert_eq!(sheet.insert_columns(0, 1, false), Outcome::NotNow);
+        assert_eq!(sheet.delete_columns(0, 1), Outcome::NotNow);
+        assert_eq!(sheet.duplicate_columns(0, 1), Outcome::NotNow);
+        assert_eq!(sheet.move_columns(0, 1, 2), Outcome::NotNow);
+        assert!(!sheet.is_modified());
+        sheet.readonly = false;
+        assert_eq!(
+            sheet.move_columns(0, 1, 1),
+            Outcome::Done,
+            "where it was: nothing to do"
+        );
+        assert!(!sheet.is_modified());
+        assert_eq!(sheet.move_columns(0, 1, 2), Outcome::Done);
+        assert!(sheet.is_modified());
+    }
+
+    #[test]
+    fn columns_are_inserted_deleted_duplicated_and_moved() {
+        let mut sheet = sheet("a.csv", b"id,n,name\n1,10,a\n2,9,b\n");
+        indexed(&sheet);
+        assert_eq!(sheet.insert_columns(1, 2, false), Outcome::Done);
+        assert_eq!(
+            table(&mut sheet),
+            (
+                vec![
+                    "id".into(),
+                    String::new(),
+                    String::new(),
+                    "n".into(),
+                    "name".into()
+                ],
+                vec![
+                    vec![
+                        "1".into(),
+                        String::new(),
+                        String::new(),
+                        "10".into(),
+                        "a".into()
+                    ],
+                    vec![
+                        "2".into(),
+                        String::new(),
+                        String::new(),
+                        "9".into(),
+                        "b".into()
+                    ],
+                ]
+            )
+        );
+        sheet.forget_sent();
+        let description = sheet.update().unwrap();
+        assert_eq!(
+            description["columns"][1]["type"], "text",
+            "a column added holds text"
+        );
+        assert_eq!(
+            description["columns"][3]["type"], "number",
+            "the file's as found"
+        );
+        assert_eq!(description["columns"][3]["detected"], "number");
+        assert_eq!(sheet.delete_columns(1, 2), Outcome::Done);
+        assert_eq!(
+            sheet.insert_columns(0, 1, true),
+            Outcome::Done,
+            "to the right of id"
+        );
+        assert_eq!(table(&mut sheet).0, ["id", "", "n", "name"]);
+        assert_eq!(sheet.delete_columns(1, 1), Outcome::Done);
+        assert_eq!(sheet.duplicate_columns(1, 2), Outcome::Done);
+        assert_eq!(table(&mut sheet).0, ["id", "n", "name", "n", "name"]);
+        assert_eq!(sheet.move_columns(3, 2, 0), Outcome::Done);
+        let (titles, rows) = table(&mut sheet);
+        assert_eq!(titles, ["n", "name", "id", "n", "name"]);
+        assert_eq!(rows[1], ["9", "b", "2", "9", "b"]);
+        assert_eq!(sheet.move_columns(0, 1, 5), Outcome::Done, "to the end");
+        assert_eq!(table(&mut sheet).0, ["name", "id", "n", "name", "n"]);
+        while sheet.is_modified() {
+            sheet.undo();
+        }
+        assert_eq!(table(&mut sheet).0, ["id", "n", "name"]);
+        assert!(!sheet.is_modified());
+    }
+
+    #[test]
+    fn filters_sort_and_types_follow_their_columns() {
+        use super::super::choices::KindRequest;
+        use super::super::filters::FormatRequest;
+        use crate::application::settings::Language::PtBr;
+        let mut sheet = sheet("a.csv", b"id,n,name\n1,10,a\n2,9,b\n3,,c\n4,100,d\n");
+        indexed(&sheet);
+        let more =
+            json!([{ "column": 1, "rule": { "kind": "number", "order": "gt", "value": "9" } }]);
+        sheet.apply(requests(more), PtBr).unwrap();
+        sheet.set_sort(sort_by(1, "descending"), PtBr);
+        sorted(&mut sheet);
+        sheet
+            .choose_type(
+                2,
+                Some(TypeChoice {
+                    kind: KindRequest::Text,
+                    format: FormatRequest::Brazilian,
+                }),
+                PtBr,
+            )
+            .unwrap();
+        assert_eq!(rows_of(&sheet), ["4", "1"]);
+        let generation = sheet.generation();
+        assert_eq!(sheet.move_columns(1, 1, 0), Outcome::Done);
+        assert!(sheet.generation() > generation, "the rows are read again");
+        let description = sorted(&mut sheet);
+        assert_eq!(description["filters"][0]["column"], 0);
+        assert_eq!(
+            description["sort"],
+            json!([{ "column": 0, "direction": "descending" }])
+        );
+        assert_eq!(
+            description["columns"][2]["chosen"], true,
+            "name, chosen as text"
+        );
+        assert_eq!(description["columns"][0]["chosen"], false);
+        assert_eq!(
+            rows_of(&sheet),
+            ["100", "10"],
+            "filtered and sorted by n, now first"
+        );
+        assert_eq!(sheet.delete_columns(0, 1), Outcome::Done);
+        let description = sorted(&mut sheet);
+        assert_eq!(
+            description["filters"],
+            json!([]),
+            "the filter of n went with it"
+        );
+        assert_eq!(description["sort"], json!([]));
+        assert_eq!(description["columns"][1]["chosen"], true);
+        assert_eq!(rows_of(&sheet), ["1", "2", "3", "4"]);
+    }
+
+    #[test]
+    fn an_edit_undone_shows_where_its_column_is_now() {
+        let mut sheet = sheet("a.csv", b"id,n,name\n1,10,a\n2,9,b\n");
+        indexed(&sheet);
+        sheet.move_columns(2, 1, 0);
+        sheet.write(1, 0, "B", None).unwrap();
+        assert_eq!(rows_of(&sheet), ["a", "B"]);
+        // Kept by the key of the file's third column, shown first.
+        assert_eq!(sheet.undo(), Some((1, Some(0))));
+        assert_eq!(sheet.undo(), None, "a change of columns is about no cell");
+        assert_eq!(rows_of(&sheet), ["1", "2"]);
+        assert_eq!(sheet.redo(), None);
+        assert_eq!(sheet.redo(), Some((1, Some(0))));
+        assert_eq!(rows_of(&sheet), ["a", "B"]);
     }
 
     #[test]

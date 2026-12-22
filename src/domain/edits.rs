@@ -12,12 +12,19 @@
 //! Rows added, deleted and duplicated (FR-36) change the [`Layout`]: a cell
 //! is named by its row's key, which never changes, not by its position. The
 //! titles of the header (FR-35) are the cells of the row [`HEADER`].
+//!
+//! Columns added, deleted, duplicated and moved (FR-38, FR-39) change the
+//! [`Order`] in the same way: a cell is named by its column's key, which
+//! never changes, and every way of reading a row gives its fields in the
+//! order of the columns now. Everything outside takes and gives columns by
+//! their position.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
 use super::layout::{Layout, Moved};
+use super::order::{Order, Slot};
 
 /// The key of the header's row, whose cells are the column titles: past
 /// every other row.
@@ -144,15 +151,16 @@ impl RowMask {
 pub struct Block {
     seq: u64,
     rows: RowMask,
-    columns: Range<usize>,
+    /// The keys of its columns.
+    columns: Arc<[usize]>,
     /// What each of its cells holds: nothing, for a block cleared.
     holds: Arc<Written>,
 }
 
 impl Block {
-    /// Whether it covers the cell at `row` and `column`.
-    fn covers(&self, row: usize, column: usize) -> bool {
-        self.columns.contains(&column) && self.rows.contains(row)
+    /// Whether it covers the cell at `row` in the column with key `key`.
+    fn covers(&self, row: usize, key: usize) -> bool {
+        self.columns.contains(&key) && self.rows.contains(row)
     }
 
     /// The rows it covers.
@@ -161,12 +169,16 @@ impl Block {
         &self.rows
     }
 
-    /// The columns it covers.
+    /// The keys of the columns it covers.
     #[must_use]
-    pub fn columns(&self) -> Range<usize> {
-        self.columns.clone()
+    pub fn columns(&self) -> &[usize] {
+        &self.columns
     }
 }
+
+/// A block that came to cover columns added as copies: its place among the
+/// blocks, and the keys of its columns before and after.
+pub type Widened = (usize, Arc<[usize]>, Arc<[usize]>);
 
 /// One change to the overlay, which can be taken back and made again
 /// (FR-45).
@@ -176,7 +188,7 @@ pub enum Change {
     Cell {
         /// Its row in the file.
         row: usize,
-        /// Its column.
+        /// Its column's key.
         column: usize,
         /// What the overlay held for it before, if anything.
         before: Option<Entry>,
@@ -194,8 +206,21 @@ pub enum Change {
         before: Layout,
         /// The layout after.
         after: Layout,
-        /// The cells written in the rows added: (key, column, cell).
+        /// The cells written in the rows added: (key, column's key, cell).
         cells: Vec<(usize, usize, Entry)>,
+    },
+    /// Columns added, deleted or moved: the order before and after, and
+    /// what the columns added copied from others.
+    Columns {
+        /// The order before.
+        before: Option<Order>,
+        /// The order after.
+        after: Order,
+        /// The cells written in the columns added: (row, column's key, cell).
+        cells: Vec<(usize, usize, Entry)>,
+        /// The blocks that came to cover the columns added: each one's place
+        /// among the blocks, and its columns' keys before and after.
+        blocks: Vec<Widened>,
     },
     /// Changes made at once, which are taken back at once: the first first.
     Many(Vec<Change>),
@@ -213,13 +238,162 @@ pub struct Edits {
     count: u64,
     /// The rows, as arranged.
     layout: Layout,
+    /// The columns, as arranged, once they were.
+    order: Option<Order>,
 }
 
 impl Edits {
     /// Whether nothing was changed.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.cells.is_empty() && self.blocks.is_empty() && self.layout.is_plain()
+        self.cells.is_empty()
+            && self.blocks.is_empty()
+            && self.layout.is_plain()
+            && self.order.is_none()
+    }
+
+    /// The columns, as arranged, once they were.
+    #[must_use]
+    pub fn order(&self) -> Option<&Order> {
+        self.order.as_ref()
+    }
+
+    /// The key of the column at `position`.
+    #[must_use]
+    pub fn key(&self, position: usize) -> usize {
+        self.order
+            .as_ref()
+            .map_or(position, |order| order.key(position))
+    }
+
+    /// Where the column with `key` is, if it is still there.
+    #[must_use]
+    pub fn position(&self, key: usize) -> Option<usize> {
+        match &self.order {
+            Some(order) => order.position(key),
+            None => Some(key),
+        }
+    }
+
+    /// The field of the file the column at `position` reads, if any.
+    #[must_use]
+    pub fn source(&self, position: usize) -> Option<usize> {
+        self.order
+            .as_ref()
+            .map_or(Some(position), |order| order.source(position))
+    }
+
+    /// How many columns there are, for a file whose longest row has
+    /// `columns` fields.
+    #[must_use]
+    pub fn columns(&self, columns: usize) -> usize {
+        self.order
+            .as_ref()
+            .map_or(columns, |order| order.len(columns))
+    }
+
+    /// Adds `count` empty columns at `position` (FR-38), in a file of
+    /// `width` columns whose rows with every column of the header have
+    /// `full` fields.
+    pub fn insert_columns(
+        &mut self,
+        position: usize,
+        count: usize,
+        (width, full): (usize, usize),
+    ) -> Change {
+        let before = self.order.clone();
+        let mut after = before.clone().unwrap_or_else(|| Order::new(width, full));
+        after.insert(position, count);
+        self.arranged(before, after, Vec::new(), Vec::new())
+    }
+
+    /// Deletes the columns at `positions` (FR-38). Their cells are kept,
+    /// for undo to bring them back.
+    pub fn delete_columns(&mut self, positions: &[usize], (width, full): (usize, usize)) -> Change {
+        let before = self.order.clone();
+        let mut after = before.clone().unwrap_or_else(|| Order::new(width, full));
+        after.delete(positions);
+        self.arranged(before, after, Vec::new(), Vec::new())
+    }
+
+    /// Moves the columns at `positions`, in their order, before the column
+    /// now at `to` (FR-39).
+    pub fn move_columns(
+        &mut self,
+        positions: &[usize],
+        to: usize,
+        (width, full): (usize, usize),
+    ) -> Change {
+        let before = self.order.clone();
+        let mut after = before.clone().unwrap_or_else(|| Order::new(width, full));
+        after.r#move(positions, to);
+        self.arranged(before, after, Vec::new(), Vec::new())
+    }
+
+    /// Adds, at `at`, a copy of each column at `positions`, with its
+    /// changes and its title (FR-38).
+    pub fn duplicate_columns(
+        &mut self,
+        positions: &[usize],
+        at: usize,
+        (width, full): (usize, usize),
+    ) -> Change {
+        let before = self.order.clone();
+        let mut after = before.clone().unwrap_or_else(|| Order::new(width, full));
+        let keys: Vec<usize> = positions
+            .iter()
+            .map(|&position| after.key(position))
+            .collect();
+        let copies = after.copy(at, &keys);
+        let copy_of = |key: usize| -> Vec<usize> {
+            keys.iter()
+                .zip(&copies)
+                .filter(|(each, _)| **each == key)
+                .map(|(_, &copy)| copy)
+                .collect()
+        };
+        let cells = self
+            .cells
+            .iter()
+            .flat_map(|(&row, entries)| {
+                entries.iter().flat_map(move |(&key, entry)| {
+                    copy_of(key)
+                        .into_iter()
+                        .map(move |copy| (row, copy, entry.clone()))
+                })
+            })
+            .collect();
+        let blocks = self
+            .blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(index, block)| {
+                let added: Vec<usize> =
+                    block.columns.iter().flat_map(|&key| copy_of(key)).collect();
+                (!added.is_empty()).then(|| {
+                    let after: Arc<[usize]> = block.columns.iter().copied().chain(added).collect();
+                    (index, Arc::clone(&block.columns), after)
+                })
+            })
+            .collect();
+        self.arranged(before, after, cells, blocks)
+    }
+
+    fn arranged(
+        &mut self,
+        before: Option<Order>,
+        after: Order,
+        cells: Vec<(usize, usize, Entry)>,
+        blocks: Vec<Widened>,
+    ) -> Change {
+        let change = Change::Columns {
+            before,
+            after,
+            cells,
+            blocks,
+        };
+        self.apply(&change);
+        change
     }
 
     /// The rows, as arranged.
@@ -252,6 +426,8 @@ impl Edits {
         let count = rows.len();
         let keys = after.insert(position, count);
         let seq = self.count;
+        let order = self.order.as_ref();
+        let key_of = move |column| order.map_or(column, |order| order.key(column));
         let cells = keys
             .zip(rows)
             .flat_map(|(key, row)| {
@@ -264,7 +440,7 @@ impl Edits {
                             seq,
                             written: Arc::new(written),
                         };
-                        (key, column, entry)
+                        (key, key_of(column), entry)
                     })
             })
             .collect();
@@ -305,6 +481,7 @@ impl Edits {
 
     /// Writes `written` into the cell at `row` and `column`.
     pub fn write(&mut self, row: usize, column: usize, written: Written) -> Change {
+        let column = self.key(column);
         let change = Change::Cell {
             row,
             column,
@@ -340,7 +517,7 @@ impl Edits {
         let change = Change::Fill(Block {
             seq: self.count,
             rows,
-            columns,
+            columns: columns.map(|column| self.key(column)).collect(),
             holds: Arc::new(written),
         });
         self.apply(&change);
@@ -366,6 +543,23 @@ impl Edits {
                         .entry(*key)
                         .or_default()
                         .insert(*column, entry.clone());
+                }
+            }
+            Change::Columns {
+                after,
+                cells,
+                blocks,
+                ..
+            } => {
+                self.order = Some(after.clone());
+                for (row, key, entry) in cells {
+                    self.cells
+                        .entry(*row)
+                        .or_default()
+                        .insert(*key, entry.clone());
+                }
+                for (index, _, after) in blocks {
+                    self.blocks[*index].columns = Arc::clone(after);
                 }
             }
             Change::Many(changes) => {
@@ -404,6 +598,25 @@ impl Edits {
                     self.cells.remove(key);
                 }
             }
+            Change::Columns {
+                before,
+                cells,
+                blocks,
+                ..
+            } => {
+                self.order.clone_from(before);
+                for (row, key, _) in cells {
+                    if let Some(entries) = self.cells.get_mut(row) {
+                        entries.remove(key);
+                        if entries.is_empty() {
+                            self.cells.remove(row);
+                        }
+                    }
+                }
+                for (index, before, _) in blocks {
+                    self.blocks[*index].columns = Arc::clone(before);
+                }
+            }
             Change::Many(changes) => {
                 for change in changes.iter().rev() {
                     self.revert(change);
@@ -421,6 +634,13 @@ impl Edits {
     /// What the cell at `row` and `column` holds now, if it was changed.
     #[must_use]
     pub fn cell(&self, row: usize, column: usize) -> Option<&Written> {
+        self.cell_at(row, self.key(column))
+    }
+
+    /// What the cell at `row`, in the column with key `key`, holds now, if
+    /// it was changed.
+    fn cell_at(&self, row: usize, key: usize) -> Option<&Written> {
+        let column = key;
         let entry = self.cells.get(&row).and_then(|cells| cells.get(&column));
         // Blocks cleared or filled after the cell was written, newest first.
         let since = entry.map_or(0, |entry| entry.seq);
@@ -443,10 +663,25 @@ impl Edits {
     where
         I: Iterator<Item = &'a [u8]>,
     {
-        if !self.touches(row) {
+        if self.order.is_none() && !self.touches(row) {
             return Fields::Read(fields);
         }
-        let mut read: Vec<&[u8]> = fields.collect();
+        let read: Vec<&[u8]> = fields.collect();
+        if let Some(slots) = self.slots(row, read.len()) {
+            let arranged: Vec<&[u8]> = slots
+                .into_iter()
+                .map(|slot| match self.cell_at(row, slot.key) {
+                    Some(cell) => cell.bytes.as_slice(),
+                    None => slot
+                        .field
+                        .and_then(|field| read.get(field))
+                        .copied()
+                        .unwrap_or_default(),
+                })
+                .collect();
+            return Fields::Changed(arranged.into_iter());
+        }
+        let mut read = read;
         let written = self
             .cells
             .get(&row)
@@ -464,6 +699,21 @@ impl Edits {
     /// `cells`, the decoded fields of `row`, with its changes, as
     /// [`Edits::fields`] makes them.
     pub fn patch(&self, row: usize, cells: &mut Vec<String>) {
+        if let Some(slots) = self.slots(row, cells.len()) {
+            let read = std::mem::take(cells);
+            *cells = slots
+                .into_iter()
+                .map(|slot| match self.cell_at(row, slot.key) {
+                    Some(cell) => cell.text.clone(),
+                    None => slot
+                        .field
+                        .and_then(|field| read.get(field))
+                        .cloned()
+                        .unwrap_or_default(),
+                })
+                .collect();
+            return;
+        }
         if !self.touches(row) {
             return;
         }
@@ -480,6 +730,21 @@ impl Edits {
                 cell.clone_from(&written.text);
             }
         }
+    }
+}
+
+impl Edits {
+    /// Where each field of `row`, of `fields` fields in the file, comes
+    /// from, once the columns were arranged.
+    fn slots(&self, row: usize, fields: usize) -> Option<Vec<Slot>> {
+        let order = self.order.as_ref()?;
+        let written = self.cells.get(&row);
+        // Cells written past the row's last field, in columns of the file
+        // past those arranged, add fields as they do in a file as it is.
+        let reach = written
+            .and_then(|cells| cells.range(..super::order::ADDED).next_back())
+            .map_or(fields, |(&last, _)| fields.max(last + 1));
+        Some(order.slots(fields, reach, |key| self.cell_at(row, key).is_some()))
     }
 }
 
@@ -516,6 +781,144 @@ mod tests {
 
     fn shown(edits: &Edits, row: usize, column: usize) -> Option<&str> {
         edits.cell(row, column).map(|written| written.text.as_str())
+    }
+
+    /// The fields of `row`, read from `file`, as the overlay gives them.
+    fn row(edits: &Edits, row: usize, file: &[&str]) -> Vec<String> {
+        let read = edits
+            .fields(row, file.iter().map(|field| field.as_bytes()))
+            .map(|field| String::from_utf8_lossy(field).into_owned())
+            .collect::<Vec<_>>();
+        let mut patched: Vec<String> = file.iter().map(|&field| field.to_owned()).collect();
+        edits.patch(row, &mut patched);
+        assert_eq!(read, patched, "fields and patch agree");
+        read
+    }
+
+    const FILE: (usize, usize) = (3, 3);
+
+    #[test]
+    fn columns_inserted_come_empty_in_every_full_row() {
+        let mut edits = Edits::default();
+        let change = edits.insert_columns(1, 2, FILE);
+        assert!(!edits.is_empty());
+        assert_eq!(edits.columns(3), 5);
+        assert_eq!(row(&edits, 0, &["a", "b", "c"]), ["a", "", "", "b", "c"]);
+        assert_eq!(row(&edits, 1, &["a"]), ["a"], "a short row stays short");
+        assert_eq!(edits.source(1), None);
+        assert_eq!(edits.source(3), Some(1));
+        assert_eq!(edits.position(1), Some(3));
+        edits.write(0, 2, text("new"));
+        assert_eq!(row(&edits, 0, &["a", "b", "c"]), ["a", "", "new", "b", "c"]);
+        assert_eq!(row(&edits, 1, &["a"]), ["a"]);
+        edits.write(1, 2, text("x"));
+        assert_eq!(
+            row(&edits, 1, &["a"]),
+            ["a", "", "x"],
+            "written, so it is kept"
+        );
+        let mut back = edits.clone();
+        back.revert(&change);
+        assert_eq!(back.order(), None);
+    }
+
+    #[test]
+    fn columns_deleted_come_back_with_their_changes_on_undo() {
+        let mut edits = Edits::default();
+        edits.write(0, 1, text("B"));
+        edits.write(HEADER, 1, text("Second"));
+        let change = edits.delete_columns(&[1], FILE);
+        assert_eq!(edits.columns(3), 2);
+        assert_eq!(row(&edits, 0, &["a", "b", "c"]), ["a", "c"]);
+        assert_eq!(row(&edits, HEADER, &["x", "y", "z"]), ["x", "z"]);
+        assert_eq!(
+            shown(&edits, 0, 1),
+            None,
+            "the column now there is the third"
+        );
+        edits.revert(&change);
+        assert_eq!(edits.order(), None);
+        assert_eq!(row(&edits, 0, &["a", "b", "c"]), ["a", "B", "c"]);
+        assert_eq!(row(&edits, HEADER, &["x", "y", "z"]), ["x", "Second", "z"]);
+        edits.apply(&change);
+        assert_eq!(row(&edits, 0, &["a", "b", "c"]), ["a", "c"]);
+    }
+
+    #[test]
+    fn columns_moved_carry_their_cells() {
+        let mut edits = Edits::default();
+        edits.write(0, 0, text("A"));
+        edits.clear(RowMask::Span(0..2), 2..3);
+        edits.move_columns(&[0], 3, FILE);
+        assert_eq!(row(&edits, 0, &["a", "b", "c"]), ["b", "", "A"]);
+        assert_eq!(row(&edits, 5, &["a", "b", "c"]), ["b", "c", "a"]);
+        assert_eq!(shown(&edits, 0, 2), Some("A"));
+        assert_eq!(edits.key(2), 0);
+        // Written where the column is now.
+        edits.write(5, 2, text("moved"));
+        assert_eq!(row(&edits, 5, &["a", "b", "c"]), ["b", "c", "moved"]);
+        edits.fill(RowMask::Span(5..6), 0..1, text("filled"));
+        assert_eq!(row(&edits, 5, &["a", "b", "c"]), ["filled", "c", "moved"]);
+    }
+
+    #[test]
+    fn a_column_duplicated_copies_its_cells_blocks_and_title() {
+        let mut edits = Edits::default();
+        edits.write(0, 0, text("one"));
+        edits.write(HEADER, 0, text("Name"));
+        edits.clear(RowMask::Span(1..2), 0..1);
+        edits.write(1, 0, text("after"));
+        edits.clear(RowMask::Span(2..3), 0..2);
+        let change = edits.duplicate_columns(&[0], 1, FILE);
+        assert_eq!(edits.columns(3), 4);
+        assert_eq!(
+            row(&edits, HEADER, &["n", "m", "o"]),
+            ["Name", "Name", "m", "o"]
+        );
+        assert_eq!(row(&edits, 0, &["a", "b", "c"]), ["one", "one", "b", "c"]);
+        assert_eq!(
+            row(&edits, 1, &["a", "b", "c"]),
+            ["after", "after", "b", "c"]
+        );
+        assert_eq!(row(&edits, 2, &["a", "b", "c"]), ["", "", "", "c"]);
+        assert_eq!(
+            row(&edits, 3, &["a", "b", "c"]),
+            ["a", "a", "b", "c"],
+            "the file's"
+        );
+        // The copy and the column copied change apart from then on.
+        edits.write(3, 1, text("copy"));
+        assert_eq!(row(&edits, 3, &["a", "b", "c"]), ["a", "copy", "b", "c"]);
+        let mut back = edits.clone();
+        back.revert(&change);
+        assert_eq!(back.order(), None);
+        assert_eq!(row(&back, 2, &["a", "b", "c"]), ["", "", "c"]);
+        assert_eq!(row(&back, 0, &["a", "b", "c"]), ["one", "b", "c"]);
+        assert_eq!(
+            back.blocks.last().map(|block| block.columns().len()),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn a_row_longer_than_the_rest_keeps_its_fields_at_the_end() {
+        let mut edits = Edits::default();
+        edits.move_columns(&[2], 0, FILE);
+        assert_eq!(edits.columns(4), 4);
+        assert_eq!(row(&edits, 0, &["a", "b", "c", "d"]), ["c", "a", "b", "d"]);
+        edits.write(1, 4, text("far"));
+        assert_eq!(row(&edits, 1, &["a", "b", "c"]), ["c", "a", "b", "", "far"]);
+    }
+
+    #[test]
+    fn rows_added_once_columns_moved_hold_their_cells_where_put() {
+        let mut edits = Edits::default();
+        edits.move_columns(&[0], 3, FILE);
+        let added = edits.layout().len(10);
+        edits.insert_rows(10, vec![vec![text("x"), text(""), text("z")]], 10);
+        let key = crate::domain::layout::ADDED;
+        assert_eq!(edits.layout().len(10), added + 1);
+        assert_eq!(row(&edits, key, &[]), ["x", "", "z"]);
     }
 
     #[test]
@@ -750,7 +1153,7 @@ mod tests {
             panic!("a block");
         };
         assert_eq!(block.rows(), &RowMask::Span(1..3));
-        assert_eq!(block.columns(), 2..4);
+        assert_eq!(block.columns(), [2, 3]);
     }
 
     fn fields(edits: &Edits, row: usize, read: &[&str]) -> Vec<String> {

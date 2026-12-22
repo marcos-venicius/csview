@@ -181,6 +181,50 @@ pub enum Message {
         /// The rows selected.
         range: RangeRequest,
     },
+    /// Add `count` empty columns in tab `tab` before the column `first`, or
+    /// after the `count` columns from it when `right` (FR-38).
+    InsertColumns {
+        /// The tab's id.
+        tab: u64,
+        /// The first column selected.
+        first: usize,
+        /// How many columns are selected.
+        count: usize,
+        /// Whether to the right of the columns selected.
+        #[serde(default)]
+        right: bool,
+    },
+    /// Delete the `count` columns from `first` in tab `tab` (FR-38).
+    DeleteColumns {
+        /// The tab's id.
+        tab: u64,
+        /// The first column selected.
+        first: usize,
+        /// How many columns are selected.
+        count: usize,
+    },
+    /// Add a copy of the `count` columns from `first` in tab `tab` right
+    /// after them (FR-38).
+    DuplicateColumns {
+        /// The tab's id.
+        tab: u64,
+        /// The first column selected.
+        first: usize,
+        /// How many columns are selected.
+        count: usize,
+    },
+    /// Move the `count` columns from `first` in tab `tab` before the column
+    /// now at `to`, or past the last one (FR-39).
+    MoveColumns {
+        /// The tab's id.
+        tab: u64,
+        /// The first column moved.
+        first: usize,
+        /// How many columns are moved.
+        count: usize,
+        /// The column they go before.
+        to: usize,
+    },
     /// Rename the title of `column` in tab `tab` to `text` (FR-35).
     /// Characters the file's encoding cannot hold are dealt with as
     /// `unheld` says, once the user chose.
@@ -586,6 +630,53 @@ mod tests {
                 Some(Message::CloseAnswer { choice })
             );
         }
+    }
+
+    #[test]
+    fn decodes_changes_to_columns() {
+        assert_eq!(
+            decode(r#"{"type":"insert-columns","tab":1,"first":2,"count":3}"#),
+            Some(Message::InsertColumns {
+                tab: 1,
+                first: 2,
+                count: 3,
+                right: false
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"insert-columns","tab":1,"first":2,"count":3,"right":true}"#),
+            Some(Message::InsertColumns {
+                tab: 1,
+                first: 2,
+                count: 3,
+                right: true
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"delete-columns","tab":1,"first":2,"count":1}"#),
+            Some(Message::DeleteColumns {
+                tab: 1,
+                first: 2,
+                count: 1
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"duplicate-columns","tab":1,"first":0,"count":2}"#),
+            Some(Message::DuplicateColumns {
+                tab: 1,
+                first: 0,
+                count: 2
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"move-columns","tab":1,"first":0,"count":2,"to":5}"#),
+            Some(Message::MoveColumns {
+                tab: 1,
+                first: 0,
+                count: 2,
+                to: 5
+            })
+        );
     }
 
     #[test]

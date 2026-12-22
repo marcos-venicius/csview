@@ -2,6 +2,8 @@
 // does. Kept thin on purpose (CLAUDE.md, "Architecture"): anything that can
 // be decided without the DOM lives in ../lib/, where it is tested.
 
+import { cellMenu } from "../lib/cellmenu.js";
+import { titleMenu, wholeColumns } from "../lib/columns.js";
 import { fileSize, numberFormat } from "../lib/format.js";
 import { translator } from "../lib/i18n.js";
 import { keyOf, matches, tooltip } from "../lib/keys.js";
@@ -55,11 +57,12 @@ const editor = new CellEditor(grid, send);
 grid.editor = editor;
 const unheld = new UnheldQuestion(t, send, () => grid.refresh());
 const titles = new TitleEditor(t, send);
-const cellMenu = new CellMenu((action) => {
-  // The item had the keyboard: the grid takes it back for the action.
+const contextMenu = new CellMenu();
+/** Does `action` of a menu: the item had the keyboard, the grid takes it back. */
+function fromMenu(action) {
   document.getElementById("body").focus();
-  actions[action]?.();
-});
+  action();
+}
 const discard = new DiscardQuestion(t);
 /** Reads the file shown again from disk, its changes dropped when `discard` (FR-53). */
 function reload(discardChanges) {
@@ -107,8 +110,34 @@ grid.contextMenu = (x, y) => {
         ? grid.total - selected.top
         : selected.bottom - selected.top + 1;
   const locked = grid.doc.edits.lock !== "open";
-  cellMenu.show(x, y, t, rows, grid.count(rows), locked, shortcuts);
+  contextMenu.show(x, y, cellMenu(t, rows, grid.count(rows), locked, shortcuts), (action) =>
+    fromMenu(() => actions[action]?.()),
+  );
 };
+/** Changes whole columns of the file shown, `count` from `first` (FR-38). */
+function changeColumns(type, first, count, more = {}) {
+  if (grid.doc) {
+    editor.commit(null, false);
+    send({ type, tab: shown, first, count, ...more });
+  }
+}
+grid.titleMenu = (x, y, columns) => {
+  const locked = grid.doc.edits.lock !== "open";
+  const { first, count } = columns;
+  const items = titleMenu(t, count, grid.count(count), locked, Boolean(grid.doc.header), shortcuts);
+  contextMenu.show(x, y, items, (action) =>
+    fromMenu(() => {
+      if (action === "rename") {
+        renameTitle(first);
+      } else if (action === "insert_columns_right") {
+        changeColumns("insert-columns", first, count, { right: true });
+      } else {
+        changeColumns(action.replace("_", "-"), first, count);
+      }
+    }),
+  );
+};
+grid.moveColumns = (first, count, to) => changeColumns("move-columns", first, count, { to });
 grid.openMenu = (column, header) => {
   settings.hide();
   help.hide();
@@ -159,8 +188,14 @@ function copySelection(cut = false) {
  * Sends `type` for the cells selected, with `more`, once the grid has the
  * keyboard: a paste, or a change to whole rows (FR-36, FR-44).
  */
-function onSelection(type, more = {}) {
+function onSelection(type, more = {}, onColumns = null) {
   if (grid.doc && document.activeElement === document.getElementById("body")) {
+    // With whole columns selected, the action is on them (FR-38).
+    const columns = onColumns && wholeColumns(grid.selected(), grid.selection.whole);
+    if (columns) {
+      changeColumns(onColumns, columns.first, columns.count);
+      return;
+    }
     send({ type, tab: shown, range: rangeOf(grid.selected()), ...more });
   }
 }
@@ -225,10 +260,10 @@ const actions = {
     }
   },
   paste: () => onSelection("paste"),
-  insert_rows: () => onSelection("insert-rows"),
+  insert_rows: () => onSelection("insert-rows", {}, "insert-columns"),
   insert_rows_below: () => onSelection("insert-rows", { below: true }),
   duplicate_rows: () => onSelection("duplicate-rows"),
-  delete_rows: () => onSelection("delete-rows"),
+  delete_rows: () => onSelection("delete-rows", {}, "delete-columns"),
   edit: () => {
     if (document.activeElement === document.getElementById("body")) {
       editor.start();

@@ -13,6 +13,7 @@ pub mod find;
 pub mod index;
 pub mod layout;
 pub mod options;
+pub mod order;
 pub mod records;
 pub mod rows;
 pub mod sort;

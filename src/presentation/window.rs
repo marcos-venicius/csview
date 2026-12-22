@@ -339,6 +339,10 @@ impl App {
             Message::DuplicateRows { tab, range } => {
                 self.change_rows(tab, |sheet| sheet.duplicate_rows(&range.into()));
             }
+            Message::InsertColumns { .. }
+            | Message::DeleteColumns { .. }
+            | Message::DuplicateColumns { .. }
+            | Message::MoveColumns { .. } => self.columns(&message),
             Message::Rename {
                 tab,
                 column,
@@ -1300,16 +1304,52 @@ impl App {
             return;
         };
         let outcome = change(sheet);
-        self.outcome(outcome, "rows.too_many");
+        self.outcome(outcome, "rows.not_now", "rows.too_many");
+    }
+
+    /// Does what a message about whole columns asks (FR-38, FR-39).
+    fn columns(&mut self, message: &Message) {
+        match *message {
+            Message::InsertColumns {
+                tab,
+                first,
+                count,
+                right,
+            } => self.change_columns(tab, |sheet| sheet.insert_columns(first, count, right)),
+            Message::DeleteColumns { tab, first, count } => {
+                self.change_columns(tab, |sheet| sheet.delete_columns(first, count));
+            }
+            Message::DuplicateColumns { tab, first, count } => {
+                self.change_columns(tab, |sheet| sheet.duplicate_columns(first, count));
+            }
+            Message::MoveColumns {
+                tab,
+                first,
+                count,
+                to,
+            } => self.change_columns(tab, |sheet| sheet.move_columns(first, count, to)),
+            _ => {}
+        }
+    }
+
+    /// Changes whole columns of tab `tab` as `change` does (FR-38, FR-39),
+    /// and says why not when it could not: before every row is read.
+    fn change_columns(&mut self, tab: u64, change: impl FnOnce(&mut Sheet) -> Outcome) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        let outcome = change(sheet);
+        self.outcome(outcome, "columns.not_now", "rows.too_many");
     }
 
     /// Tells the page what came of a change to rows or a paste: the cells
-    /// changed, or why not, `too_many` saying so when they were too many.
-    fn outcome(&mut self, outcome: Outcome, too_many: &str) {
+    /// changed, or why not, `not_now` saying so when it could not be done
+    /// yet and `too_many` when they were too many.
+    fn outcome(&mut self, outcome: Outcome, not_now: &str, too_many: &str) {
         let message = match outcome {
             Outcome::Done => None,
             Outcome::ColumnsLeftOut => Some("paste.columns_left_out"),
-            Outcome::NotNow => Some("rows.not_now"),
+            Outcome::NotNow => Some(not_now),
             Outcome::TooMany => Some(too_many),
         };
         self.edited();
@@ -1350,7 +1390,7 @@ impl App {
             return;
         };
         match sheet.paste(&range.into(), &text, unheld) {
-            Ok(outcome) => self.outcome(outcome, "paste.too_many"),
+            Ok(outcome) => self.outcome(outcome, "rows.not_now", "paste.too_many"),
             Err(missing) => {
                 let again = json!({ "type": "paste", "tab": tab, "range": range, "text": text });
                 self.ask_unheld(tab, &missing, &again);

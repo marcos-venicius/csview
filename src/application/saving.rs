@@ -206,7 +206,7 @@ impl Writer<'_, '_> {
     /// among the data rows (none for the header): copied as it is when
     /// nothing changed it. Says whether there was one.
     fn keep(&mut self, key: usize, position: Option<usize>) -> Result<bool, SaveError> {
-        let rewrite = !self.same || self.edits.touches(key);
+        let rewrite = !self.same || self.edits.order().is_some() || self.edits.touches(key);
         let span = if rewrite {
             self.reader.read()
         } else {
@@ -423,6 +423,50 @@ mod tests {
             editor.delete(std::iter::once(1..2).collect(), 0);
         });
         assert_eq!(text(crlf), "h\r\na\r\nc\r\n");
+    }
+
+    #[test]
+    fn columns_are_written_as_arranged() {
+        let file = b"a,b,c\r\n1,2,3\r\n4,5\r\n6,7,8,9\r\n";
+        let base = (4, 3);
+        let mut editor = Editor::new(UTF8);
+        editor.move_columns(&[2], 0, base);
+        editor.insert_columns(2, 1, base);
+        write(&mut editor, HEADER, 2, "new");
+        editor.duplicate_columns(&[1], 5, base);
+        editor.delete_columns(&[3], base);
+        editor.insert(3, 1, 3);
+        write(&mut editor, ADDED, 0, "x");
+        let columns = editor.edits().columns(4);
+        assert_eq!(columns, 5);
+        let mut out = Vec::new();
+        let scan = Scan::new(0);
+        write_file(
+            file,
+            COMMAS,
+            COMMAS,
+            editor.edits(),
+            columns,
+            &scan,
+            &mut out,
+        )
+        .unwrap();
+        // c, a, the column added, the longer row's fourth field, a copy of a;
+        // b was deleted. The short row has its fields, and empty ones only
+        // where a later one needs them.
+        assert_eq!(
+            text(Ok(out)),
+            "c,a,new,,a\r\n3,1,,,1\r\n,4,,,4\r\n8,6,,9,6\r\nx,,,,\r\n"
+        );
+    }
+
+    #[test]
+    fn columns_arranged_are_written_in_the_target_s_encoding() {
+        let read = dialect(b';', Encoding::Windows1252, true);
+        let out = saved(b"h;i\nJos\xe9;1\n", read, COMMAS, |editor| {
+            editor.move_columns(&[1], 0, (2, 2));
+        });
+        assert_eq!(text(out), "i,h\n1,José\n");
     }
 
     #[test]

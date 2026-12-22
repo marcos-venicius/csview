@@ -270,7 +270,12 @@ impl Overlay {
 /// changed it; empty where the row is too short to have it.
 fn cell<'a>(edits: &'a Edits, row: usize, reader: &'a RecordReader<'_>, column: usize) -> &'a [u8] {
     edits.cell(row, column).map_or_else(
-        || reader.fields().nth(column).unwrap_or_default(),
+        || {
+            edits
+                .source(column)
+                .and_then(|field| reader.fields().nth(field))
+                .unwrap_or_default()
+        },
         |written| written.bytes.as_slice(),
     )
 }

@@ -283,9 +283,9 @@
   "close.save": "Salvar todos",
   "action.cut": "Recortar a seleção",
   "action.paste": "Colar",
-  "action.insert_rows": "Inserir linhas acima",
+  "action.insert_rows": "Inserir linhas acima, ou colunas à esquerda com colunas selecionadas",
   "action.insert_rows_below": "Inserir linhas abaixo",
-  "action.delete_rows": "Excluir as linhas selecionadas",
+  "action.delete_rows": "Excluir as linhas selecionadas, ou as colunas selecionadas",
   "action.duplicate_rows": "Duplicar as linhas selecionadas",
   "cellmenu.cut": "Recortar",
   "cellmenu.copy": "Copiar",
@@ -313,5 +313,14 @@
   "disk.keep": "Manter minhas alterações",
   "disk.close": "Fechar",
   "discard.reload_text": "Ler o arquivo de novo do disco descarta as alterações ainda não salvas.",
-  "discard.reload": "Descartar e recarregar"
+  "discard.reload": "Descartar e recarregar",
+  "columns.not_now": "Espere o arquivo terminar de carregar antes",
+  "titlemenu.insert_columns": "Inserir {count} colunas à esquerda",
+  "titlemenu.insert_columns_one": "Inserir 1 coluna à esquerda",
+  "titlemenu.insert_columns_right": "Inserir {count} colunas à direita",
+  "titlemenu.insert_columns_right_one": "Inserir 1 coluna à direita",
+  "titlemenu.duplicate_columns": "Duplicar {count} colunas",
+  "titlemenu.duplicate_columns_one": "Duplicar coluna",
+  "titlemenu.delete_columns": "Excluir {count} colunas",
+  "titlemenu.delete_columns_one": "Excluir coluna"
 }

@@ -257,12 +257,13 @@ impl Document {
     /// (FR-48 to FR-50).
     #[must_use]
     pub fn save(&self, target: Dialect, edits: Arc<Edits>, sink: Box<dyn Sink>) -> Saving {
+        let columns = edits.columns(self.progress().columns);
         Saving::start(
             Arc::clone(&self.source),
             self.dialect,
             target,
             edits,
-            self.progress().columns,
+            columns,
             sink,
         )
     }

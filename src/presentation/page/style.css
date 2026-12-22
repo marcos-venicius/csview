@@ -632,6 +632,19 @@ kbd {
 
 /* The grid. Rows are drawn only where they show; the vertical scrollbar is
    the grid's own (see lib/viewport.js), the horizontal one the browser's. */
+/* Where columns dragged by a title would go (FR-39). */
+#column-drop {
+  position: fixed;
+  z-index: 5;
+  width: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+#column-drop[hidden] {
+  display: none;
+}
+
 #grid {
   display: grid;
   flex: 1;
