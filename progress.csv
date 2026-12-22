@@ -1,76 +1,76 @@
-milestone,item,requirements,status,commits
-M0,"Crate scaffold, pinned toolchain, rustfmt, clippy and Biome configuration","NFR-01, NFR-05",done,b8a8931
-M0,Commit-msg hook with its tests and mutation run,NFR-11,done,ed47fa5
-M0,"Shell tooling (shfmt, shellcheck) and documentation of the checks",NFR-11,done,"4dcf42e, e760013"
-M0,"scripts/check.sh: format, lint, tests and mutation runs scoped to the change",NFR-11,done,"b8a8931, 80885a1, 08b154f"
-M1,Read files through mmap and a sparse row index built in the background,"NFR-06, NFR-07, NFR-08",done,cf8d03b
-M1,Detect the delimiter,FR-13,done,cf8d03b
-M1,"Detect the encoding (UTF-8 with or without BOM, Windows-1252)",FR-14,done,cf8d03b
-M1,Detect the header row,FR-15,done,cf8d03b
-M1,"Full RFC 4180 quoting, including line breaks inside fields",FR-16,done,cf8d03b
-M1,"Rows with a different number of columns, counted and shown",FR-17,done,cf8d03b
-M1,Refuse files that hold binary data,FR-20,done,80e649e
-M1,Large CSV generator and performance measurement,NFR-10,done,5df1a68
-M2,Window with the start screen; detach from the terminal; one window per run,"FR-01, FR-03, FR-10",done,686d32e
-M2,"Command-line flags (--delimiter, --encoding, --no-header, --foreground, --help, --version)",FR-04,done,686d32e
-M2,Virtualized grid with row numbers and fixed headers,"FR-54, NFR-02",done,aa0d307
-M2,Edit bar showing the full content of the active cell (read-only),FR-34,done,aa0d307
-M2,"Status bar: rows, active cell, delimiter, encoding, ragged rows",FR-56,done,aa0d307
-M2,Values shown exactly as written in the file,FR-18,done,aa0d307
-M2,"Embedded fonts, Sereno themes, pt-BR and en-US interface","FR-59, FR-63, FR-64",done,686d32e
-M2,Open files dropped on the window,"FR-03, FR-09",done,e1b8943
-M3,"Tabs: open several files, switch, close, drag to reorder, context menu, state kept per tab","FR-02, FR-06, FR-07, FR-08, FR-09, FR-11",done,4f1635c
-M3,"Settings screen: language and theme, applied at once in every tab","FR-60, FR-61, FR-62",done,3d7c008
-M3,Keyboard focus fix for Shift+Tab,FR-68,done,3441101
-M3,"Shortcut table feeding --help, tooltips and the F1 help panel",FR-58,done,0db2518
-M3,Recent files on the start screen; window size remembered,"FR-03, FR-62",done,892ff2d
-M4a,"Column types (number, date) worked out over the whole file in the background","FR-18, FR-29",done,1d9bcbf
-M4a,"Columns with fixed options (enums), marked in the header",FR-69,done,1d9bcbf
-M4a,Column titles visible in the header,FR-54,done,f39a172
-M4b,"Filter engine in the background, ignoring case and accents by default","FR-21, FR-23, FR-26, NFR-09",done,fd38352
-M4c1,Column menu: filter by values or by condition,FR-22,done,30bc8b7
-M4c1,Filtered columns highlighted; Clear filters button and Ctrl+Shift+L,FR-24,done,30bc8b7
-M4c1,Status bar: 'X of Y rows' and progress while filtering,FR-25,done,30bc8b7
-M4c1,Choose a column's type and format by hand,FR-29,done,30bc8b7
-M4c2,"File options panel: header, delimiter and encoding, reopening the file","FR-13, FR-14, FR-15, FR-56",done,6f94542
-M4c2,Defaults for every file in the settings; each file's choice remembered,FR-60,done,6f94542
-M4d,"Multi-column sort in the background, each column compared by its type","FR-27, FR-29, NFR-09",done,acdb5c8
-M4d,Previous order shown until the new sort is done; progress in the status bar,FR-30,done,acdb5c8
-M4d,Sort entries in the column menu; Alt+Down opens the active column's menu,"FR-22, FR-27",done,acdb5c8
-M4d,"'Sorted by' strip: toggle direction, drag to reorder, remove, clear; marks in the header","FR-27, FR-28",done,acdb5c8
-M5a,"Find (Ctrl+F) with next/previous and 'N of M', ignoring case and accents or by regular expression",FR-31,done,fbfd517
-M5a,"Go to row (Ctrl+G) by file row number; a row hidden by the filter goes to the next visible one, with a notice",FR-32,done,fbfd517
-M5b,"Range selection: mouse, Shift+arrows, Shift+Space, Ctrl+Space, Ctrl+A, row numbers and headers",FR-43,done,ab6707e
-M5b,Copy as TSV (Ctrl+C),FR-44,done,ab6707e
-M5b,Status bar: count and sum of the selection,FR-56,done,ab6707e
-M5c,"Zoom per tab, remembered per file; a file never opened starts at 100%",FR-57,done,8286386
-M6a,"Edit cells, in the grid and in the edit bar; options list for enum columns","FR-33, FR-34",done,3875dfa
-M6a,Undo and redo,FR-45,done,3875dfa
-M6a,Toolbar undo and redo buttons,FR-55,done,3875dfa
-M6a,"Edited rows stay visible, and in place, until the filter or the sort runs again",FR-46,done,3875dfa
-M6a,Unsaved changes indicator in the tab and the window title,"FR-12, FR-51",done,3875dfa
-M6a,Clear the selected cells (Delete),FR-33,done,3875dfa
-M6b,"Read-only mode, also with --readonly","FR-04, FR-47",done,af0d915
-M6b,Save and Save as: atomic write keeping the original dialect,"FR-19, FR-48, FR-49, FR-50",done,af0d915
-M6b,Confirmation on closing a tab or the window with unsaved changes,FR-12,done,af0d915
-M6b,Toolbar save button,FR-55,done,af0d915
-M6c,Rename a column title,FR-35,done,f2eeb99
-M6c,"Insert, delete and duplicate rows, also with a filter active","FR-36, FR-37",done,f2eeb99
-M6c,Cut (Ctrl+X) and paste a block of cells (Ctrl+V),FR-44,done,f2eeb99
-M6d,Changes on disk while open; reload with Ctrl+R,"FR-52, FR-53",done,bdacb6f
-M7a,"Insert, delete, rename and duplicate columns",FR-38,done,"6915dbc, 9847555"
-M7a,Reorder columns by dragging the header,FR-39,done,6915dbc
-M7b,Resize columns; double-click fits the content,FR-40,done,7a7cf53
-M7b,Freeze the first row and the first column,FR-41,done,7a7cf53
-M7b,Hide and unhide columns,FR-42,done,7a7cf53
-M7b,No system context menu: a right click opens only csview's own menus,FR-67,done,7a7cf53
-M8,"Dropdowns of the app's own, in its style, replacing every native select",FR-66,done,016523d
-M9,"New file: Ctrl+N and the start screen; Untitled tab, Save as on first save","FR-03, FR-65",done,9847555
-M10,"Project website, like mark's: features, examples and screenshots of the app",FR-70,done,"2611d74, 1d7e341"
-M10,"Images that react to the mouse (tilt, distortion) and content that appears as the page scrolls",FR-71,done,2611d74
-M10,"The app's themes and languages, to choose on the site",FR-72,done,2611d74
-M10,"SEO and sharing: description, structured data, robots.txt, sitemap; the top window as the Open Graph image",FR-74,done,2d46503
-M11,"install.sh, .desktop file, MIME association and PNG icons","NFR-04, NFR-04a",done,1d7e341
-M12,Windows port and installer; the website covers installing on Windows,"NFR-12, NFR-04a, NFR-05a",doing,"f411c75, 8e1055d, 2a12185, 327e011, 79515bc"
-M13,"Pipeline that runs the checks, and releases with version, changelog, tag and the Linux and Windows builds",NFR-13,doing,ccabd43
-M14,Detailed README that presents the project and makes the case for it,FR-73,done,c7ca290
+milestone,category,item,requirements,status,commits
+M0,tooling,"Crate scaffold, pinned toolchain, rustfmt, clippy and Biome configuration","NFR-01, NFR-05",done,b8a8931
+M0,tooling,Commit-msg hook with its tests and mutation run,NFR-11,done,ed47fa5
+M0,tooling,"Shell tooling (shfmt, shellcheck) and documentation of the checks",NFR-11,done,"4dcf42e, e760013"
+M0,tooling,"scripts/check.sh: format, lint, tests and mutation runs scoped to the change",NFR-11,done,"b8a8931, 80885a1, 08b154f"
+M1,feature,Read files through mmap and a sparse row index built in the background,"NFR-06, NFR-07, NFR-08",done,cf8d03b
+M1,feature,Detect the delimiter,FR-13,done,cf8d03b
+M1,feature,"Detect the encoding (UTF-8 with or without BOM, Windows-1252)",FR-14,done,cf8d03b
+M1,feature,Detect the header row,FR-15,done,cf8d03b
+M1,feature,"Full RFC 4180 quoting, including line breaks inside fields",FR-16,done,cf8d03b
+M1,feature,"Rows with a different number of columns, counted and shown",FR-17,done,cf8d03b
+M1,feature,Refuse files that hold binary data,FR-20,done,80e649e
+M1,tooling,Large CSV generator and performance measurement,NFR-10,done,5df1a68
+M2,feature,Window with the start screen; detach from the terminal; one window per run,"FR-01, FR-03, FR-10",done,686d32e
+M2,feature,"Command-line flags (--delimiter, --encoding, --no-header, --foreground, --help, --version)",FR-04,done,686d32e
+M2,feature,Virtualized grid with row numbers and fixed headers,"FR-54, NFR-02",done,aa0d307
+M2,feature,Edit bar showing the full content of the active cell (read-only),FR-34,done,aa0d307
+M2,feature,"Status bar: rows, active cell, delimiter, encoding, ragged rows",FR-56,done,aa0d307
+M2,feature,Values shown exactly as written in the file,FR-18,done,aa0d307
+M2,feature,"Embedded fonts, Sereno themes, pt-BR and en-US interface","FR-59, FR-63, FR-64",done,686d32e
+M2,feature,Open files dropped on the window,"FR-03, FR-09",done,e1b8943
+M3,feature,"Tabs: open several files, switch, close, drag to reorder, context menu, state kept per tab","FR-02, FR-06, FR-07, FR-08, FR-09, FR-11",done,4f1635c
+M3,feature,"Settings screen: language and theme, applied at once in every tab","FR-60, FR-61, FR-62",done,3d7c008
+M3,bug,Keyboard focus fix for Shift+Tab,FR-68,done,3441101
+M3,feature,"Shortcut table feeding --help, tooltips and the F1 help panel",FR-58,done,0db2518
+M3,feature,Recent files on the start screen; window size remembered,"FR-03, FR-62",done,892ff2d
+M4a,feature,"Column types (number, date) worked out over the whole file in the background","FR-18, FR-29",done,1d9bcbf
+M4a,feature,"Columns with fixed options (enums), marked in the header",FR-69,done,1d9bcbf
+M4a,bug,Column titles visible in the header,FR-54,done,f39a172
+M4b,feature,"Filter engine in the background, ignoring case and accents by default","FR-21, FR-23, FR-26, NFR-09",done,fd38352
+M4c1,feature,Column menu: filter by values or by condition,FR-22,done,30bc8b7
+M4c1,feature,Filtered columns highlighted; Clear filters button and Ctrl+Shift+L,FR-24,done,30bc8b7
+M4c1,feature,Status bar: 'X of Y rows' and progress while filtering,FR-25,done,30bc8b7
+M4c1,feature,Choose a column's type and format by hand,FR-29,done,30bc8b7
+M4c2,feature,"File options panel: header, delimiter and encoding, reopening the file","FR-13, FR-14, FR-15, FR-56",done,6f94542
+M4c2,feature,Defaults for every file in the settings; each file's choice remembered,FR-60,done,6f94542
+M4d,feature,"Multi-column sort in the background, each column compared by its type","FR-27, FR-29, NFR-09",done,acdb5c8
+M4d,feature,Previous order shown until the new sort is done; progress in the status bar,FR-30,done,acdb5c8
+M4d,feature,Sort entries in the column menu; Alt+Down opens the active column's menu,"FR-22, FR-27",done,acdb5c8
+M4d,feature,"'Sorted by' strip: toggle direction, drag to reorder, remove, clear; marks in the header","FR-27, FR-28",done,acdb5c8
+M5a,feature,"Find (Ctrl+F) with next/previous and 'N of M', ignoring case and accents or by regular expression",FR-31,done,fbfd517
+M5a,feature,"Go to row (Ctrl+G) by file row number; a row hidden by the filter goes to the next visible one, with a notice",FR-32,done,fbfd517
+M5b,feature,"Range selection: mouse, Shift+arrows, Shift+Space, Ctrl+Space, Ctrl+A, row numbers and headers",FR-43,done,ab6707e
+M5b,feature,Copy as TSV (Ctrl+C),FR-44,done,ab6707e
+M5b,feature,Status bar: count and sum of the selection,FR-56,done,ab6707e
+M5c,feature,"Zoom per tab, remembered per file; a file never opened starts at 100%",FR-57,done,8286386
+M6a,feature,"Edit cells, in the grid and in the edit bar; options list for enum columns","FR-33, FR-34",done,3875dfa
+M6a,feature,Undo and redo,FR-45,done,3875dfa
+M6a,feature,Toolbar undo and redo buttons,FR-55,done,3875dfa
+M6a,feature,"Edited rows stay visible, and in place, until the filter or the sort runs again",FR-46,done,3875dfa
+M6a,feature,Unsaved changes indicator in the tab and the window title,"FR-12, FR-51",done,3875dfa
+M6a,feature,Clear the selected cells (Delete),FR-33,done,3875dfa
+M6b,feature,"Read-only mode, also with --readonly","FR-04, FR-47",done,af0d915
+M6b,feature,Save and Save as: atomic write keeping the original dialect,"FR-19, FR-48, FR-49, FR-50",done,af0d915
+M6b,feature,Confirmation on closing a tab or the window with unsaved changes,FR-12,done,af0d915
+M6b,feature,Toolbar save button,FR-55,done,af0d915
+M6c,feature,Rename a column title,FR-35,done,f2eeb99
+M6c,feature,"Insert, delete and duplicate rows, also with a filter active","FR-36, FR-37",done,f2eeb99
+M6c,feature,Cut (Ctrl+X) and paste a block of cells (Ctrl+V),FR-44,done,f2eeb99
+M6d,feature,Changes on disk while open; reload with Ctrl+R,"FR-52, FR-53",done,bdacb6f
+M7a,feature,"Insert, delete, rename and duplicate columns",FR-38,done,"6915dbc, 9847555"
+M7a,feature,Reorder columns by dragging the header,FR-39,done,6915dbc
+M7b,feature,Resize columns; double-click fits the content,FR-40,done,7a7cf53
+M7b,feature,Freeze the first row and the first column,FR-41,done,7a7cf53
+M7b,feature,Hide and unhide columns,FR-42,done,7a7cf53
+M7b,feature,No system context menu: a right click opens only csview's own menus,FR-67,done,7a7cf53
+M8,feature,"Dropdowns of the app's own, in its style, replacing every native select",FR-66,done,016523d
+M9,feature,"New file: Ctrl+N and the start screen; Untitled tab, Save as on first save","FR-03, FR-65",done,9847555
+M10,website,"Project website, like mark's: features, examples and screenshots of the app",FR-70,done,"2611d74, 1d7e341, 0b564fd"
+M10,website,"Images that react to the mouse (tilt, distortion) and content that appears as the page scrolls",FR-71,done,2611d74
+M10,website,"The app's themes and languages, to choose on the site",FR-72,done,2611d74
+M10,website,"SEO and sharing: description, structured data, robots.txt, sitemap; the top window as the Open Graph image",FR-74,done,2d46503
+M11,packaging,"install.sh, .desktop file, MIME association and PNG icons","NFR-04, NFR-04a",done,1d7e341
+M12,feature,Windows port and installer; the website covers installing on Windows,"NFR-12, NFR-04a, NFR-05a",doing,"f411c75, 8e1055d, 2a12185, 327e011, 79515bc"
+M13,ci,"Pipeline that runs the checks, and releases with version, changelog, tag and the Linux and Windows builds",NFR-13,doing,ccabd43
+M14,docs,Detailed README that presents the project and makes the case for it,FR-73,done,"c7ca290, 0b564fd"

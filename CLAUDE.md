@@ -178,11 +178,23 @@ ask before pushing it, as before any push.
 ## Progress
 
 `progress.csv`, at the root of the repository, lists everything done and everything left
-to do, one feature per row: `milestone`, `item`, `requirements` (FR/NFR ids from
-`REQUIREMENTS.md`), `status` (`to do`, `doing` or `done`) and `commits` (the short hashes
-of every commit that worked on the row, oldest first, joined by ", "). Every row names at
-least one requirement that exists in `REQUIREMENTS.md`. Always keep it in step with the
-current state, in the working tree, not only at commit time:
+to do, one feature per row: `milestone`, `category`, `item`, `requirements` (FR/NFR ids
+from `REQUIREMENTS.md`), `status` (`to do`, `doing` or `done`) and `commits` (the short
+hashes of every commit that worked on the row, oldest first, joined by ", "). Every row
+names at least one requirement that exists in `REQUIREMENTS.md`. `category` is one of:
+
+- `feature`: something the user can now do, a new platform included;
+- `bug`: a fix of something that did not work as `REQUIREMENTS.md` says; it goes in the
+  milestone of the feature it fixes, and its row starts as `doing`;
+- `refactor`: a change in how the code is built, with nothing new for the user;
+- `docs`: the README and other documentation;
+- `website`: the project website in `docs/`;
+- `packaging`: installing csview (install scripts, desktop entry, icons, installers);
+- `tooling`: the development tools and checks (hooks, scripts, generators, formatters);
+- `ci`: the pipeline on GitHub Actions and the releases.
+
+Always keep it in step with the current state, in the working tree, not only at commit
+time:
 
 - `to do` → `doing` as the first step of working on a row, before any code is written,
   so the file shows what is under way at any moment.
