@@ -16,7 +16,7 @@ heading to `## X.Y.Z — YYYY-MM-DD` and is tagged `vX.Y.Z`; its release on
 GitHub carries the Linux binary, the Windows binary and the Windows installer,
 and takes the section under the version as its notes (NFR-13).
 
-## Unreleased
+## 1.0.0 — 2026-12-22
 
 The first release: a desktop viewer and editor for CSV files too large for a
 spreadsheet, on Linux and Windows.
