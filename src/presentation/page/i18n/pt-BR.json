@@ -303,5 +303,15 @@
   "rows.not_now": "Espere o filtro ou a ordenação terminar antes",
   "rows.too_many": "Até 10.000 linhas podem ser inseridas ou duplicadas de uma vez",
   "paste.too_many": "Até 1.000.000 de células podem ser coladas de uma vez",
-  "paste.columns_left_out": "As colunas além da última ficaram de fora"
+  "paste.columns_left_out": "As colunas além da última ficaram de fora",
+  "action.reload": "Recarregar do disco",
+  "disk.changed": "O arquivo mudou no disco.",
+  "disk.changed_modified": "O arquivo mudou no disco, e há alterações aqui ainda não salvas.",
+  "disk.gone": "O arquivo não existe mais no disco. Salvar grava ele de novo.",
+  "disk.reload": "Recarregar",
+  "disk.reload_discard": "Recarregar e perder as alterações",
+  "disk.keep": "Manter minhas alterações",
+  "disk.close": "Fechar",
+  "discard.reload_text": "Ler o arquivo de novo do disco descarta as alterações ainda não salvas.",
+  "discard.reload": "Descartar e recarregar"
 }

@@ -270,6 +270,17 @@ permission (FR-47).
   - with no pending edits: a notice with "Reload";
   - with pending edits: asks whether to reload (losing the edits) or keep the edits (and
     saving then overwrites).
+  - Both show as a bar at the top of the grid, which does not interrupt typing and stays
+    until answered: "Reload" and × without pending edits; "Reload and lose the changes"
+    and "Keep my changes" with them. Keeping the changes hides the bar until the file
+    changes again, and saving then overwrites the file without asking.
+  - If the file is deleted or renamed, the bar says it no longer exists. The tab keeps its
+    data and its changes; saving writes the file again at the same path, and Save as
+    still works.
+  - A tab not shown when its file changes shows the bar once it is shown.
+  - csview's own saves do not count as a change.
+  - Reloading keeps the filters, the sort, the chosen types, the position and the zoom,
+    as after a save (FR-48), and clears the undo history.
 - **FR-53** `Ctrl+R` reloads from disk (asking for confirmation if there are pending
   edits).
 

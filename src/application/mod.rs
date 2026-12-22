@@ -6,6 +6,7 @@
 //! work: progress and cancellation.
 
 pub mod counting;
+pub mod disk;
 pub mod document;
 pub mod editing;
 pub mod filtering;

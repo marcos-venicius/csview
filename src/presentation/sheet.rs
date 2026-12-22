@@ -14,6 +14,7 @@ use super::ipc::View;
 use super::sorts::{self, SortRequest};
 use super::view::{self, Description, Editing, Lock};
 use crate::application::counting::{CountProgress, CountRequest, Counting};
+use crate::application::disk::{Disk, Stamp, Watch};
 use crate::application::document::{ColumnProfile, Document, Progress};
 use crate::application::editing::{Editor, Spot, Undone, Unheld};
 use crate::application::filtering::{FilterProgress, Filtering};
@@ -134,6 +135,8 @@ pub struct Sheet {
     edited: u64,
     /// The save going on, if any (FR-50).
     saving: Option<Saving>,
+    /// What is told of the file's changes on disk (FR-52).
+    watch: Watch,
     /// How far the save had got when the page was last told.
     save_told: Option<SelectionProgress>,
     /// Whether the file cannot be changed (FR-47): the command line said
@@ -175,6 +178,7 @@ struct Sent {
     revision: u64,
     edited: u64,
     lock: Lock,
+    disk: Disk,
 }
 
 /// Rows for the grid: their cells, and their numbers in the file (from 0)
@@ -227,6 +231,7 @@ impl Sheet {
             seen: Arc::default(),
             edited: 0,
             saving: None,
+            watch: Watch::default(),
             save_told: None,
             readonly: false,
         }
@@ -257,6 +262,27 @@ impl Sheet {
     #[must_use]
     pub fn holds(&self, path: &Path) -> bool {
         self.path == path
+    }
+
+    /// The file was read from disk as `stamp` says: its changes on disk are
+    /// told from that one (FR-52).
+    pub fn read_as(&mut self, stamp: Stamp) {
+        self.watch = Watch::new(Some(stamp));
+    }
+
+    /// The file on disk is now as `now` says (none when there is none). A
+    /// save going on writes the file itself, and is no change: once done,
+    /// the file is read again from what it wrote.
+    pub fn found_on_disk(&mut self, now: Option<Stamp>) {
+        if self.saving.is_none() {
+            self.watch.found(now);
+        }
+    }
+
+    /// The user kept the changes over the file changed on disk, or closed
+    /// the notice: nothing more is said until it changes again (FR-52).
+    pub fn keep_over_disk(&mut self) {
+        self.watch.dismiss();
     }
 
     /// The page no longer shows what it was told: it is to be told again.
@@ -290,6 +316,7 @@ impl Sheet {
             revision: self.revision,
             edited: self.edited,
             lock: self.lock(),
+            disk: self.watch.shown(),
         };
         if self.sent == Some(sent) {
             return None;
@@ -325,6 +352,7 @@ impl Sheet {
                 undo: self.editor.can_undo(),
                 redo: self.editor.can_redo(),
                 lock: sent.lock,
+                disk: sent.disk,
             },
         }))
     }
@@ -1485,6 +1513,25 @@ pub fn strip(tabs: &Tabs<Sheet>) -> Value {
         .collect()
 }
 
+/// The files of the tabs, whose changes on disk are to be told (FR-52).
+#[must_use]
+pub fn files(tabs: &Tabs<Sheet>) -> std::collections::BTreeSet<PathBuf> {
+    tabs.iter()
+        .filter_map(|tab| tab.content.as_ref())
+        .map(|sheet| sheet.path().to_owned())
+        .collect()
+}
+
+/// The file at `path` is now on disk as `now` says (none when there is
+/// none): every tab holding it hears of it (FR-52).
+pub fn found_on_disk(tabs: &mut Tabs<Sheet>, path: &Path, now: Option<Stamp>) {
+    for sheet in tabs.iter_mut().filter_map(|tab| tab.content.as_mut()) {
+        if sheet.holds(path) {
+            sheet.found_on_disk(now);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1546,6 +1593,7 @@ mod tests {
             revision: sheet.revision,
             edited: sheet.edited,
             lock: sheet.lock(),
+            disk: sheet.watch.shown(),
         };
         change(&mut sent);
         sent
@@ -2420,6 +2468,70 @@ mod tests {
         }
     }
 
+    fn stamp(id: u64) -> Stamp {
+        Stamp {
+            id,
+            len: 10,
+            modified: None,
+        }
+    }
+
+    #[test]
+    fn a_change_on_disk_is_told_until_kept_over() {
+        let mut sheet = sheet("a.csv", b"id\n1\n");
+        indexed(&sheet);
+        sheet.read_as(stamp(1));
+        assert_eq!(sheet.update().expect("told")["edits"]["disk"], Value::Null);
+        sheet.found_on_disk(Some(stamp(1)));
+        assert_eq!(sheet.update(), None, "nothing changed");
+        sheet.found_on_disk(Some(stamp(2)));
+        assert_eq!(sheet.update().expect("told")["edits"]["disk"], "changed");
+        sheet.keep_over_disk();
+        assert_eq!(sheet.update().expect("told")["edits"]["disk"], Value::Null);
+        sheet.found_on_disk(Some(stamp(2)));
+        assert_eq!(sheet.update(), None, "kept over");
+        sheet.found_on_disk(None);
+        assert_eq!(sheet.update().expect("told")["edits"]["disk"], "gone");
+    }
+
+    #[test]
+    fn the_tabs_holding_a_file_hear_it_changed() {
+        let mut tabs = Tabs::new();
+        tabs.add(Some(sheet("/data/a.csv", b"id\n1\n")));
+        tabs.add(None);
+        tabs.add(Some(sheet("/data/b.csv", b"id\n1\n")));
+        assert_eq!(
+            files(&tabs),
+            [PathBuf::from("/data/a.csv"), PathBuf::from("/data/b.csv")].into()
+        );
+        for tab in tabs.iter_mut() {
+            if let Some(sheet) = &mut tab.content {
+                sheet.read_as(stamp(1));
+            }
+        }
+        found_on_disk(&mut tabs, Path::new("/data/b.csv"), Some(stamp(2)));
+        let told: Vec<Option<&str>> = tabs
+            .iter()
+            .filter_map(|tab| tab.content.as_ref())
+            .map(|sheet| sheet.watch.shown().name())
+            .collect();
+        assert_eq!(told, [None, Some("changed")]);
+    }
+
+    #[test]
+    fn a_save_going_on_is_no_change_on_disk() {
+        let mut sheet = sheet("a.csv", b"id\n1\n");
+        indexed(&sheet);
+        sheet.read_as(stamp(1));
+        sheet.write(0, 0, "2", None).unwrap();
+        start_save(&mut sheet);
+        sheet.found_on_disk(Some(stamp(2)));
+        assert_eq!(saved(&mut sheet), Ok(()));
+        assert_eq!(sheet.update().expect("told")["edits"]["disk"], Value::Null);
+        sheet.found_on_disk(Some(stamp(3)));
+        assert_eq!(sheet.update().expect("told")["edits"]["disk"], "changed");
+    }
+
     #[test]
     fn saves_the_changes_and_keeps_the_cells_as_they_are_meanwhile() {
         let mut sheet = sheet("a.csv", b"id,city\n1,Rio\n2,Belem\n");
@@ -2607,17 +2719,17 @@ mod tests {
         let before = sheet.update().unwrap();
         assert_eq!(
             before["edits"],
-            json!({ "revision": 0, "modified": false, "undo": false, "redo": false, "lock": "open" })
+            json!({ "revision": 0, "modified": false, "undo": false, "redo": false, "lock": "open", "disk": null })
         );
         sheet.write(0, 0, "2", None).unwrap();
         assert_eq!(
             sheet.update().unwrap()["edits"],
-            json!({ "revision": 1, "modified": true, "undo": true, "redo": false, "lock": "open" })
+            json!({ "revision": 1, "modified": true, "undo": true, "redo": false, "lock": "open", "disk": null })
         );
         sheet.undo();
         assert_eq!(
             sheet.update().unwrap()["edits"],
-            json!({ "revision": 2, "modified": false, "undo": false, "redo": true, "lock": "open" })
+            json!({ "revision": 2, "modified": false, "undo": false, "redo": true, "lock": "open", "disk": null })
         );
         assert_eq!(sheet.update(), None);
     }

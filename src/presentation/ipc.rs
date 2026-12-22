@@ -195,6 +195,21 @@ pub enum Message {
         #[serde(default)]
         unheld: Option<Unheld>,
     },
+    /// Read tab `tab`'s file again from disk, dropping its changes only when
+    /// `discard` says the user agreed (FR-52, FR-53).
+    Reload {
+        /// The tab's id.
+        tab: u64,
+        /// Whether the changes not saved may go.
+        #[serde(default)]
+        discard: bool,
+    },
+    /// Keep tab `tab`'s changes over its file changed on disk, or close the
+    /// notice: nothing more is said until it changes again (FR-52).
+    KeepDisk {
+        /// The tab's id.
+        tab: u64,
+    },
     /// Stop the copy going on in tab `tab`.
     CancelCopy {
         /// The tab's id.
@@ -571,6 +586,28 @@ mod tests {
                 Some(Message::CloseAnswer { choice })
             );
         }
+    }
+
+    #[test]
+    fn decodes_changes_on_disk() {
+        assert_eq!(
+            decode(r#"{"type":"reload","tab":2}"#),
+            Some(Message::Reload {
+                tab: 2,
+                discard: false
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"reload","tab":2,"discard":true}"#),
+            Some(Message::Reload {
+                tab: 2,
+                discard: true
+            })
+        );
+        assert_eq!(
+            decode(r#"{"type":"keep-disk","tab":2}"#),
+            Some(Message::KeepDisk { tab: 2 })
+        );
     }
 
     #[test]

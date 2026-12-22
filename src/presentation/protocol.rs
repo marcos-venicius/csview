@@ -48,6 +48,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("page/dom/celleditor.js"),
     ),
     ("/dom/unheld.js", JS, include_bytes!("page/dom/unheld.js")),
+    ("/dom/diskbar.js", JS, include_bytes!("page/dom/diskbar.js")),
     (
         "/dom/cellmenu.js",
         JS,
@@ -69,6 +70,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("page/lib/scrolling.js"),
     ),
     ("/lib/editing.js", JS, include_bytes!("page/lib/editing.js")),
+    ("/lib/diskbar.js", JS, include_bytes!("page/lib/diskbar.js")),
     (
         "/lib/cellmenu.js",
         JS,

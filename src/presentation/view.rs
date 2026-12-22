@@ -9,6 +9,7 @@ use super::choices::TypeChoice;
 use super::filters::FilterRequest;
 use super::sorts::SortRequest;
 use crate::application::counting::CountProgress;
+use crate::application::disk::Disk;
 use crate::application::document::{ColumnProfile, Progress};
 use crate::application::filtering::FilterProgress;
 use crate::application::finding::FindProgress;
@@ -72,6 +73,8 @@ pub struct Editing {
     pub redo: bool,
     /// Whether the cells can change now.
     pub lock: Lock,
+    /// What there is to say of the file on disk (FR-52).
+    pub disk: Disk,
 }
 
 /// Whether a file's cells can change now.
@@ -164,6 +167,7 @@ pub fn document(description: &Description<'_>) -> Value {
             "undo": editing.undo,
             "redo": editing.redo,
             "lock": editing.lock.name(),
+            "disk": editing.disk.name(),
         },
         "options": options,
         "raggedRows": progress.ragged_rows,
@@ -403,7 +407,7 @@ mod tests {
                 "generation": 0,
                 "edits": {
                     "revision": 0, "modified": false, "undo": false, "redo": false,
-                    "lock": "open",
+                    "lock": "open", "disk": null,
                 },
             })
         );
@@ -419,6 +423,7 @@ mod tests {
                 undo: true,
                 redo: false,
                 lock: Lock::Open,
+                disk: Disk::Changed,
             },
             ..plain(&progress)
         });
@@ -426,7 +431,7 @@ mod tests {
             value["edits"],
             json!({
                 "revision": 7, "modified": true, "undo": true, "redo": false,
-                "lock": "open",
+                "lock": "open", "disk": "changed",
             })
         );
         let value = document(&Description {
@@ -436,6 +441,7 @@ mod tests {
                 undo: false,
                 redo: true,
                 lock: Lock::Saving,
+                disk: Disk::Gone,
             },
             ..plain(&progress)
         });
@@ -443,7 +449,7 @@ mod tests {
             value["edits"],
             json!({
                 "revision": 8, "modified": false, "undo": false, "redo": true,
-                "lock": "saving",
+                "lock": "saving", "disk": "gone",
             })
         );
         let value = document(&Description {

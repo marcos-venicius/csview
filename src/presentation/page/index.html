@@ -94,6 +94,19 @@
       </button>
     </div>
 
+    <!-- The file changed on disk, or is gone (dom/diskbar.js, FR-52). -->
+    <div id="disk-bar" role="status" hidden>
+      <svg class="disk-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 8v5M12 16.5h.01" />
+        <circle cx="12" cy="12" r="9" />
+      </svg>
+      <span id="disk-text"></span>
+      <span id="disk-buttons"></span>
+      <button id="disk-close" class="icon" type="button" value="keep">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+
     <div id="editbar" hidden>
       <div id="cell-ref"></div>
       <textarea id="cell-content" rows="1" spellcheck="false" data-i18n-label="editbar.label"></textarea>

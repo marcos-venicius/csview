@@ -54,10 +54,10 @@ M6b,"Read-only mode, also with --readonly","FR-04, FR-47",done,af0d915
 M6b,Save and Save as: atomic write keeping the original dialect,"FR-19, FR-48, FR-49, FR-50",done,af0d915
 M6b,Confirmation on closing a tab or the window with unsaved changes,FR-12,done,af0d915
 M6b,Toolbar save button,FR-55,done,af0d915
-M6c,Rename a column title,FR-35,done,
-M6c,"Insert, delete and duplicate rows, also with a filter active","FR-36, FR-37",done,
-M6c,Cut (Ctrl+X) and paste a block of cells (Ctrl+V),FR-44,done,
-M6d,Changes on disk while open; reload with Ctrl+R,"FR-52, FR-53",to do,
+M6c,Rename a column title,FR-35,done,f2eeb99
+M6c,"Insert, delete and duplicate rows, also with a filter active","FR-36, FR-37",done,f2eeb99
+M6c,Cut (Ctrl+X) and paste a block of cells (Ctrl+V),FR-44,done,f2eeb99
+M6d,Changes on disk while open; reload with Ctrl+R,"FR-52, FR-53",done,
 M7,"Insert, delete, rename and duplicate columns",FR-38,to do,
 M7,Reorder columns by dragging the header,FR-39,to do,
 M7,Resize columns; double-click fits the content,FR-40,to do,

@@ -12,6 +12,7 @@ import { CellMenu } from "./cellmenu.js";
 import { ColumnMenu } from "./columnmenu.js";
 import { CopyConfirm } from "./copyconfirm.js";
 import { DiscardQuestion } from "./discard.js";
+import { DiskBar } from "./diskbar.js";
 import { FileOptionsPanel } from "./fileoptions.js";
 import { FindBar } from "./findbar.js";
 import { GoToRow } from "./gotorow.js";
@@ -59,7 +60,21 @@ const cellMenu = new CellMenu((action) => {
   document.getElementById("body").focus();
   actions[action]?.();
 });
-const discard = new DiscardQuestion();
+const discard = new DiscardQuestion(t);
+/** Reads the file shown again from disk, its changes dropped when `discard` (FR-53). */
+function reload(discardChanges) {
+  if (grid.doc) {
+    editor.commit(null, false);
+    send({ type: "reload", tab: shown, discard: discardChanges });
+  }
+}
+const diskBar = new DiskBar(t, (action) => {
+  if (action === "keep") {
+    send({ type: "keep-disk", tab: shown });
+  } else {
+    reload(action === "reload-discard");
+  }
+});
 const saveAs = new SaveAsQuestion(send);
 const closing = new CloseQuestion(t, send);
 help.draw(t, shortcutList);
@@ -190,6 +205,7 @@ const actions = {
   open: () => send({ type: "pick" }),
   save: () => save(false),
   save_as: () => save(true),
+  reload: () => reload(false),
   new_tab: () => strip.add(),
   close_tab: () => strip.close(strip.active),
   next_tab: () => strip.select(cycle(strip.active, strip.list.length, 1)),
@@ -287,6 +303,7 @@ function typing(element) {
 
 /** The start screen, for a tab with no file. */
 function showStart() {
+  diskBar.draw(null, false);
   document.getElementById("grid").hidden = true;
   document.getElementById("editbar").hidden = true;
   document.getElementById("start").hidden = false;
@@ -411,6 +428,7 @@ window.csview = {
       document.getElementById("undo-button").disabled = !doc.edits.undo;
       document.getElementById("redo-button").disabled = !doc.edits.redo;
       const lock = doc.edits.lock;
+      diskBar.draw(doc.edits.disk, doc.edits.modified);
       document.getElementById("save-button").disabled = !doc.edits.modified || lock !== "open";
       document.getElementById("cell-content").readOnly = lock !== "open";
       const status = document.getElementById("status-lock");
@@ -500,6 +518,12 @@ window.csview = {
   reopenAsk(tab) {
     if (tab === shown) {
       discard.ask(() => fileOptions.reopenAnyway());
+    }
+  },
+  /** Reading tab `tab` again from disk would drop its changes: asks first. */
+  reloadAsk(tab) {
+    if (tab === shown) {
+      discard.ask(() => reload(true), "discard.reload_text", "discard.reload");
     }
   },
   /** A change was undone or made again at `cell`: the active cell goes there. */

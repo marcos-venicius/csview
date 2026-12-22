@@ -11,4 +11,5 @@ pub mod sample;
 #[cfg(test)]
 mod test_support;
 pub mod toml_store;
+pub mod watcher;
 pub mod xdg;

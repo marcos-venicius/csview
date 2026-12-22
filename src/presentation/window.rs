@@ -48,7 +48,8 @@ use crate::domain::detect::Overrides;
 use crate::domain::dialect::{Dialect, is_delimiter};
 use crate::domain::find::{Place, Step};
 use crate::infrastructure::atomic_file::{AtomicFile, can_write};
-use crate::infrastructure::mapped_file::MappedFile;
+use crate::infrastructure::mapped_file::{self, MappedFile};
+use crate::infrastructure::watcher::Watcher;
 
 /// What a window opens at when nothing is remembered, in logical pixels.
 const DEFAULT_SIZE: (f64, f64) = (1200.0, 800.0);
@@ -110,6 +111,8 @@ enum UserEvent {
     ClipboardReleased,
     /// Close the window: the user answered about its unsaved changes.
     Quit,
+    /// These open files changed on disk (FR-52).
+    Disk(Vec<PathBuf>),
 }
 
 /// Opens the window and runs until it is closed.
@@ -136,7 +139,16 @@ pub fn run(launch: Launch) -> Result<(), String> {
     let webview =
         build_webview(&window, shell, proxy.clone()).map_err(|error| error.to_string())?;
 
+    let disk = proxy.clone();
+    // Without a watcher, changes on disk go untold; Ctrl+R still reloads.
+    let watcher = Watcher::new(move |files| {
+        disk.send_event(UserEvent::Disk(files)).ok();
+    })
+    .ok();
+
     let mut app = App {
+        watcher,
+        watched: std::collections::BTreeSet::new(),
         window,
         webview: Some(webview),
         proxy: proxy.clone(),
@@ -188,6 +200,7 @@ pub fn run(launch: Launch) -> Result<(), String> {
                 app.script(&format!("window.csview.dragging({over})"));
             }
             Event::UserEvent(UserEvent::Dropped(paths)) => app.dropped(&paths),
+            Event::UserEvent(UserEvent::Disk(paths)) => app.found_on_disk(&paths),
             // The files the window was closing over are saved or dropped.
             Event::UserEvent(UserEvent::Quit) if app.close() => {
                 *control_flow = ControlFlow::Exit;
@@ -195,6 +208,8 @@ pub fn run(launch: Launch) -> Result<(), String> {
             _ => {}
         }
         if *control_flow != ControlFlow::Exit {
+            // Files open and close with messages, drops and saves alike.
+            app.follow_files();
             *control_flow = if app.busy() {
                 ControlFlow::WaitUntil(Instant::now() + TICK)
             } else {
@@ -206,6 +221,10 @@ pub fn run(launch: Launch) -> Result<(), String> {
 
 /// The window and what it shows.
 struct App {
+    /// Tells when the open files change on disk (FR-52).
+    watcher: Option<Watcher>,
+    /// The files it was last told to watch.
+    watched: std::collections::BTreeSet<PathBuf>,
     window: Window,
     /// The page, until the window closes with cells on the clipboard.
     webview: Option<WebView>,
@@ -244,6 +263,13 @@ impl App {
     fn message(&mut self, message: Message) {
         match message {
             Message::Ready => self.ready(),
+            Message::Reload { tab, discard } => self.reload(tab, discard),
+            Message::KeepDisk { tab } => {
+                if let Some(sheet) = self.sheet(tab) {
+                    sheet.keep_over_disk();
+                    self.tick();
+                }
+            }
             Message::Pick => self.pick(),
             Message::Rows { tab, first, count } => self.rows(tab, first, count),
             Message::View { tab, view } => self.view(tab, view),
@@ -551,6 +577,52 @@ impl App {
         }
     }
 
+    /// Reads tab `tab`'s file again from disk as it is there now, keeping
+    /// what the user set, as after a save (FR-52, FR-53). Unsaved changes
+    /// would be lost, so the page asks first, and sends it again with
+    /// `discard` once agreed. When the file cannot be read, the tab keeps
+    /// it as it was and the status bar says why.
+    fn reload(&mut self, tab: u64, discard: bool) {
+        let Some(sheet) = self.sheet(tab) else {
+            return;
+        };
+        if sheet.is_saving() {
+            return;
+        }
+        if !sheet.may_reread(discard) {
+            self.script(&format!("window.csview.reloadAsk({tab})"));
+            return;
+        }
+        let (path, options) = (sheet.path().to_owned(), sheet.options());
+        let Some(old) = self.tabs.by_id_mut(tab).and_then(|tab| tab.content.take()) else {
+            return;
+        };
+        let read = self.load(path, options);
+        self.put_back(tab, old, read);
+        self.waiting.take();
+        self.show();
+    }
+
+    /// Open files changed on disk: the tabs holding them hear of it, and the
+    /// one shown says so (FR-52).
+    fn found_on_disk(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            sheet::found_on_disk(&mut self.tabs, path, mapped_file::stamp(path));
+        }
+        self.tick();
+    }
+
+    /// Watches the files of the tabs, those and no others, once they change.
+    fn follow_files(&mut self) {
+        let files = sheet::files(&self.tabs);
+        if files != self.watched {
+            if let Some(watcher) = &mut self.watcher {
+                watcher.watch(files.clone());
+            }
+            self.watched = files;
+        }
+    }
+
     /// Reads the file at `path`, as `chosen` says, then the command line,
     /// then the settings, or says why it cannot be.
     fn load(&self, path: PathBuf, chosen: FileOptions) -> Result<Sheet, String> {
@@ -564,10 +636,12 @@ impl App {
                 &[("file", &name), ("reason", &error.to_string())],
             )
         })?;
+        let stamp = file.stamp();
         let options = chosen.or(self.command_line).or(self.settings.files);
         let document = Document::open(Arc::new(file), &options.overrides())
             .map_err(|OpenError::Binary| self.strings.fill("status.binary", &[("file", &name)]))?;
         let mut sheet = self.sheet_for(path, document, chosen);
+        sheet.read_as(stamp);
         sheet.zoom = recent::zoom(&self.state.load().recent, sheet.path());
         Ok(sheet)
     }
@@ -586,6 +660,7 @@ impl App {
             )
         };
         let file = MappedFile::open(&path).map_err(|error| failed(error.to_string()))?;
+        let stamp = file.stamp();
         let overrides = Overrides {
             delimiter: Some(dialect.delimiter),
             encoding: Some(dialect.encoding),
@@ -593,7 +668,9 @@ impl App {
         };
         let document = Document::open(Arc::new(file), &overrides)
             .map_err(|OpenError::Binary| failed(String::new()))?;
-        Ok(self.sheet_for(path, document, options))
+        let mut sheet = self.sheet_for(path, document, options);
+        sheet.read_as(stamp);
+        Ok(sheet)
     }
 
     /// A tab's sheet for `document`, read from `path`: read-only when the

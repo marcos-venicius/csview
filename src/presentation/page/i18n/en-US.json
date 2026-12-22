@@ -303,5 +303,15 @@
   "rows.not_now": "Wait for the filter or the sort to finish first",
   "rows.too_many": "Up to 10,000 rows can be added or duplicated at once",
   "paste.too_many": "Up to 1,000,000 cells can be pasted at once",
-  "paste.columns_left_out": "Columns past the last one were left out"
+  "paste.columns_left_out": "Columns past the last one were left out",
+  "action.reload": "Reload from disk",
+  "disk.changed": "The file changed on disk.",
+  "disk.changed_modified": "The file changed on disk, and there are changes here not saved.",
+  "disk.gone": "The file no longer exists on disk. Saving writes it again.",
+  "disk.reload": "Reload",
+  "disk.reload_discard": "Reload and lose the changes",
+  "disk.keep": "Keep my changes",
+  "disk.close": "Close",
+  "discard.reload_text": "Reading the file again from disk drops the changes not saved yet.",
+  "discard.reload": "Discard and reload"
 }

@@ -80,6 +80,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut("open", &["Ctrl+O"]),
     shortcut("save", &["Ctrl+S"]),
     shortcut("save_as", &["Ctrl+Shift+S"]),
+    shortcut("reload", &["Ctrl+R"]),
     shortcut("new_tab", &["Ctrl+T"]),
     shortcut("close_tab", &["Ctrl+W"]),
     shortcut("next_tab", &["Ctrl+Tab"]),
