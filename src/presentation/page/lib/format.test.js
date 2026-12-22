@@ -75,6 +75,20 @@ test("column widths", () => {
   assert.equal(columnWidth(titled("t".repeat(20)), ["x".repeat(30)]), 242, "values wider");
 });
 
+test("a sorted column's title makes room for its mark", () => {
+  const amount = { title: "amount", options: null };
+  // "↓1": two characters and the gap before them, on top of the 93 above.
+  assert.equal(columnWidth(amount, ["1"], MAX_WIDTH, "↓1"), 113);
+  assert.equal(columnWidth(amount, ["1"], MAX_WIDTH, "↑12"), 121, "a longer priority");
+  assert.equal(columnWidth(amount, ["1"], MAX_WIDTH, ""), 93, "not sorted");
+  assert.equal(columnWidth(amount, ["1"]), 93, "no mark given");
+  assert.equal(
+    columnWidth(amount, ["x".repeat(30)], MAX_WIDTH, "↓1"),
+    242,
+    "values wider than the title and its mark",
+  );
+});
+
 test("numbers follow the language", () => {
   assert.equal(numberFormat("pt-BR")(20000000), "20.000.000");
   assert.equal(numberFormat("en-US")(20000000), "20,000,000");

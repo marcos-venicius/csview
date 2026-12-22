@@ -31,15 +31,23 @@ const TITLE_CHARACTER = 9;
 /** The icon of fixed options before a title, and its gap. */
 const OPTIONS_ICON = 13 + 4;
 
+/** Pixels per character of a sorted title's mark ("↓1"), and its gap. */
+const MARK_CHARACTER = 8;
+const MARK_GAP = 4;
+
 /**
- * A column's starting width, from its title, with its menu button and its
- * icon of fixed options, and some of its values, at most `most` pixels: a
- * column fitted to its values (FR-40) may be wider.
+ * A column's starting width, from its title, with its menu button, its icon
+ * of fixed options and the mark of its sort (`mark`, as "↓1", or "" when it
+ * is not sorted), and some of its values, at most `most` pixels: a column
+ * fitted to its values (FR-40) may be wider.
  * @param {{title: string, options?: string[] | null}} column
  */
-export function columnWidth(column, values, most = MAX_WIDTH) {
+export function columnWidth(column, values, most = MAX_WIDTH, mark = "") {
   const title =
-    column.title.length * TITLE_CHARACTER + TITLE_AROUND + (column.options ? OPTIONS_ICON : 0);
+    column.title.length * TITLE_CHARACTER +
+    TITLE_AROUND +
+    (column.options ? OPTIONS_ICON : 0) +
+    (mark ? [...mark].length * MARK_CHARACTER + MARK_GAP : 0);
   const longest = Math.max(0, ...values.map((value) => cellText(value).length));
   return Math.round(Math.min(most, Math.max(MIN_WIDTH, title, longest * 7.4 + 20)));
 }

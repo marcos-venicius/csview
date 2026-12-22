@@ -315,7 +315,7 @@ permission (FR-47).
   dragging the border of one of them gives them all the same width, and double-clicking
   fits each to its own visible content. Hidden columns are left out. A width is
   kept between 24 and 2000 pixels at 100% zoom; fitting looks at the title, with its
-  icon and menu button, and the rows on screen.
+  icon, the mark of its sort ("↓1") and its menu button, and the rows on screen.
 - **FR-41** **Freeze** the first row (the header, frozen by default) and the first column.
   View-only, and not remembered after the file is closed. "Freeze first column" in the
   title menu turns it on and off; what stays frozen is the first position, whichever

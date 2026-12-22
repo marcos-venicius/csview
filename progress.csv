@@ -64,6 +64,7 @@ M7b,feature,Resize columns; double-click fits the content,FR-40,done,7a7cf53
 M7b,feature,Freeze the first row and the first column,FR-41,done,7a7cf53
 M7b,feature,Hide and unhide columns,FR-42,done,7a7cf53
 M7b,feature,No system context menu: a right click opens only csview's own menus,FR-67,done,7a7cf53
+M7b,bug,Fitting a sorted column leaves room for the mark of its sort,FR-40,done,
 M8,feature,"Dropdowns of the app's own, in its style, replacing every native select",FR-66,done,016523d
 M9,feature,"New file: Ctrl+N and the start screen; Untitled tab, Save as on first save","FR-03, FR-65",done,9847555
 M10,website,"Project website, like mark's: features, examples and screenshots of the app",FR-70,done,"2611d74, 1d7e341, 0b564fd"

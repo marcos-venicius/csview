@@ -68,3 +68,9 @@ export function markOf(list, column) {
   }
   return { arrow: list[index].direction === "ascending" ? "↑" : "↓", priority: index + 1 };
 }
+
+/** The mark after a sorted title, as "↓1", or "" for a column not sorted. */
+export function markText(list, column) {
+  const mark = markOf(list, column);
+  return mark ? `${mark.arrow}${mark.priority}` : "";
+}

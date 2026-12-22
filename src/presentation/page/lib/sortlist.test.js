@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { markOf, moved, sortedBy, toggled, unsorted } from "./sortlist.js";
+import { markOf, markText, moved, sortedBy, toggled, unsorted } from "./sortlist.js";
 
 const up = (column) => ({ column, direction: "ascending" });
 const down = (column) => ({ column, direction: "descending" });
@@ -44,4 +44,7 @@ test("marks", () => {
   assert.deepEqual(markOf(list, 2), { arrow: "↑", priority: 1 });
   assert.deepEqual(markOf(list, 0), { arrow: "↓", priority: 2 });
   assert.equal(markOf(list, 1), null);
+  assert.equal(markText(list, 2), "↑1");
+  assert.equal(markText(list, 0), "↓2");
+  assert.equal(markText(list, 1), "");
 });

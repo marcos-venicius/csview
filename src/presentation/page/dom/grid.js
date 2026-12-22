@@ -41,7 +41,7 @@ import {
   wholeColumns,
   wholeRows,
 } from "../lib/selection.js";
-import { markOf } from "../lib/sortlist.js";
+import { markText } from "../lib/sortlist.js";
 import {
   clampTop,
   columnOffsets,
@@ -437,9 +437,9 @@ export class Grid {
       node.append(icon);
     }
     node.append(element("title-text", column.title));
-    const mark = markOf(this.doc.sort, index);
+    const mark = markText(this.doc.sort, index);
     if (mark) {
-      node.append(element("sort-mark", `${mark.arrow}${mark.priority}`));
+      node.append(element("sort-mark", mark));
     }
     const filtered = ruleFor(this.doc.filters, index) !== undefined;
     const button = document.createElement("button");
@@ -542,7 +542,8 @@ export class Grid {
         for (let row = first; row < end; row += 1) {
           values.push(this.values(row)?.[column] ?? "");
         }
-        return [column, columnWidth(this.doc.columns[column], values, MAX_WIDTH)];
+        const mark = markText(this.doc.sort, column);
+        return [column, columnWidth(this.doc.columns[column], values, MAX_WIDTH, mark)];
       }),
     );
   }
