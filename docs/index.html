@@ -8,7 +8,40 @@
       name="description"
       content="csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux."
     />
+    <link rel="canonical" href="https://marcos-venicius.github.io/csview/" />
     <link rel="icon" href="csview.svg" type="image/svg+xml" />
+    <!-- How a link to the site shows when shared (FR-74). The picture is drawn
+         by scripts/og-image.sh from the window below. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="csview" />
+    <meta property="og:url" content="https://marcos-venicius.github.io/csview/" />
+    <meta property="og:title" content="csview — a CSV viewer and editor for very large files" />
+    <meta property="og:description" content="csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux." />
+    <meta property="og:image" content="https://marcos-venicius.github.io/csview/og.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The csview window, showing a sorted and filtered CSV file" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="pt_BR" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="csview — a CSV viewer and editor for very large files" />
+    <meta name="twitter:description" content="csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux." />
+    <meta name="twitter:image" content="https://marcos-venicius.github.io/csview/og.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "csview",
+        "description": "csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux.",
+        "url": "https://marcos-venicius.github.io/csview/",
+        "image": "https://marcos-venicius.github.io/csview/og.png",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Linux",
+        "softwareVersion": "0.1.0",
+        "fileSize": "4.4 MB"
+      }
+    </script>
     <meta name="theme-color" content="#f6f4f0" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#171a1d" media="(prefers-color-scheme: dark)" />
     <link rel="stylesheet" href="style.css" />
@@ -114,6 +147,7 @@
             <!-- Rebuilt from the app's own markup, icons and styles
                  (src/presentation/page/index.html and style.css): a part
                  changed there should be changed here. -->
+            <!-- og-image: start (scripts/og-image.sh copies this window) -->
             <div class="window" aria-hidden="true">
               <div class="w-tabs">
                 <span class="w-tab current"><span class="w-modified">●</span><span class="w-tab-name">sales.csv</span><span class="w-close">×</span></span>
@@ -153,6 +187,7 @@
                 <span>UTF-8</span>
               </div>
             </div>
+            <!-- og-image: end -->
             <div class="sheen" aria-hidden="true"></div>
           </div>
         </div>

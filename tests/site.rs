@@ -169,7 +169,11 @@ fn the_site_uses_the_app_s_fonts() {
     assert!(icon == app, "docs/csview.svg is not the app's icon");
 }
 
-/// Nothing on the site is fetched from elsewhere (FR-70).
+/// The site's own address (FR-74).
+const ADDRESS: &str = "https://marcos-venicius.github.io/csview/";
+
+/// Nothing on the site is fetched from elsewhere (FR-70); the one address
+/// it names, its own, only says where it lives.
 #[test]
 fn the_site_fetches_nothing_from_elsewhere() {
     let outside =
@@ -181,10 +185,77 @@ fn the_site_fetches_nothing_from_elsewhere() {
         "docs/dom/site.js",
         "docs/lib/site.js",
     ] {
-        let text = read(file);
+        let text = read(file).replace(&format!("href=\"{ADDRESS}\""), "");
         assert!(
             outside.find(&text).is_none(),
             "{file} reaches outside the site"
         );
     }
+}
+
+/// Every absolute address the site gives, for search engines and for links
+/// shared (FR-74), is its own.
+#[test]
+fn the_site_names_only_its_own_address() {
+    let absolute = Regex::new(r#"https?://[^"\s<]+"#).unwrap();
+    for file in ["docs/index.html", "docs/robots.txt", "docs/sitemap.xml"] {
+        let text = read(file);
+        let foreign: Vec<&str> = absolute
+            .find_iter(&text)
+            .map(|found| found.as_str())
+            .filter(|address| {
+                !address.starts_with(ADDRESS)
+                    && !address.starts_with("https://schema.org")
+                    && !address.starts_with("http://www.sitemaps.org/schemas/")
+            })
+            .collect();
+        assert!(foreign.is_empty(), "{file} names {foreign:?}");
+        assert!(text.contains(ADDRESS), "{file} does not name {ADDRESS}");
+    }
+    let page = page();
+    for tag in [
+        r#"<link rel="canonical" href="ADDRESS" />"#,
+        r#"<meta property="og:url" content="ADDRESS" />"#,
+        r#"<meta property="og:image" content="ADDRESSog.png" />"#,
+        r#"<meta name="twitter:image" content="ADDRESSog.png" />"#,
+        r#"<meta name="twitter:card" content="summary_large_image" />"#,
+    ] {
+        let tag = tag.replace("ADDRESS", ADDRESS);
+        assert!(page.contains(&tag), "missing {tag}");
+    }
+    assert!(read("docs/robots.txt").contains(&format!("Sitemap: {ADDRESS}sitemap.xml")));
+    assert!(read("docs/sitemap.xml").contains(&format!("<loc>{ADDRESS}</loc>")));
+}
+
+/// The shared picture is there, as large as the page says it is.
+#[test]
+fn the_shared_picture_is_1200_by_630() {
+    let png = fs::read(root().join("docs/og.png")).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&png[12..16], b"IHDR");
+    let size = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    assert_eq!((size(16), size(20)), (1200, 630));
+    let page = page();
+    assert!(page.contains(r#"<meta property="og:image:width" content="1200" />"#));
+    assert!(page.contains(r#"<meta property="og:image:height" content="630" />"#));
+}
+
+/// The structured data reads, and names the version being built and the
+/// size the page gives.
+#[test]
+fn the_structured_data_is_current() {
+    let page = page();
+    let from = page.find(r#"<script type="application/ld+json">"#).unwrap();
+    let from = from + page[from..].find('>').unwrap() + 1;
+    let to = from + page[from..].find("</script>").unwrap();
+    let data: serde_json::Value = serde_json::from_str(&page[from..to]).unwrap();
+    assert_eq!(data["@type"], "SoftwareApplication");
+    assert_eq!(data["name"], "csview");
+    assert_eq!(data["url"], ADDRESS);
+    assert_eq!(data["softwareVersion"], env!("CARGO_PKG_VERSION"));
+    let size = data["fileSize"].as_str().unwrap();
+    assert!(
+        page.contains(&format!("<b>{size}</b>")),
+        "the page does not give {size}"
+    );
 }

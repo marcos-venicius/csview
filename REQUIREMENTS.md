@@ -468,7 +468,9 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 - **FR-74** The site is easy to find and to share: a title and description for search
   engines, structured data about the app, a `robots.txt` and a sitemap, and Open Graph
   and Twitter card tags whose image is the csview window shown at the top of the page,
-  saved as a picture. The site's address is `https://marcos-venicius.github.io/csview/`
+  saved as a picture (`docs/og.png`, 1200 × 630, on the dark palette, drawn by
+  `scripts/og-image.sh` with headless Chrome and drawn again whenever that window
+  changes). The site's address is `https://marcos-venicius.github.io/csview/`
   (GitHub Pages, repository `csview`), which the links that must be absolute use.
 
 ## 15. Out of scope for v1
