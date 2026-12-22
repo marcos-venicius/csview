@@ -62,6 +62,13 @@ mod linux {
         }
     }
 
+    /// None: the desktop finds the window's icon through the `.desktop`
+    /// entry that install.sh puts in place (NFR-04).
+    #[must_use]
+    pub const fn window_icon() -> Option<tao::window::Icon> {
+        None
+    }
+
     /// The window's size as `set_inner_size` takes it back. Not tao's
     /// `inner_size`, which on GTK includes the shadows of client-side
     /// decorations and would grow the window on every run.
@@ -238,6 +245,15 @@ mod windows {
     /// When the webview cannot be made.
     pub fn attach(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
         builder.build(window)
+    }
+
+    /// The icon build.rs compiled into the .exe, which the window does not
+    /// take by itself: without it, the title bar and the taskbar show none.
+    #[must_use]
+    pub fn window_icon() -> Option<tao::window::Icon> {
+        use tao::platform::windows::IconExtWindows;
+        // winresource gives the application's icon the resource id 1.
+        tao::window::Icon::from_resource(1, None).ok()
     }
 
     /// The window's size as `set_inner_size` takes it back, in logical

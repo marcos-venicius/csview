@@ -128,6 +128,7 @@ pub fn run(launch: Launch) -> Result<(), String> {
     let window = WindowBuilder::new()
         .with_title(strings.text("app.name"))
         .with_inner_size(LogicalSize::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1))
+        .with_window_icon(desktop::window_icon())
         // Hidden until the page is ready, so that it is sized before the
         // compositor places it, and never shows an empty white webview.
         .with_visible(false)

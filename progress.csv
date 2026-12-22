@@ -64,7 +64,7 @@ M7b,feature,Resize columns; double-click fits the content,FR-40,done,7a7cf53
 M7b,feature,Freeze the first row and the first column,FR-41,done,7a7cf53
 M7b,feature,Hide and unhide columns,FR-42,done,7a7cf53
 M7b,feature,No system context menu: a right click opens only csview's own menus,FR-67,done,7a7cf53
-M7b,bug,Fitting a sorted column leaves room for the mark of its sort,FR-40,done,
+M7b,bug,Fitting a sorted column leaves room for the mark of its sort,FR-40,done,"67f924f, de90782"
 M8,feature,"Dropdowns of the app's own, in its style, replacing every native select",FR-66,done,016523d
 M9,feature,"New file: Ctrl+N and the start screen; Untitled tab, Save as on first save","FR-03, FR-65",done,9847555
 M10,website,"Project website, like mark's: features, examples and screenshots of the app",FR-70,done,"2611d74, 1d7e341, 0b564fd"
@@ -73,5 +73,6 @@ M10,website,"The app's themes and languages, to choose on the site",FR-72,done,2
 M10,website,"SEO and sharing: description, structured data, robots.txt, sitemap; the top window as the Open Graph image",FR-74,done,2d46503
 M11,packaging,"install.sh, .desktop file, MIME association and PNG icons","NFR-04, NFR-04a",done,1d7e341
 M12,feature,Windows port and installer; the website covers installing on Windows,"NFR-12, NFR-04a, NFR-05a",doing,"f411c75, 8e1055d, 2a12185, 327e011, 79515bc"
+M12,bug,"Windows: the page loads in WebView2 instead of a white window, and the window shows its icon",NFR-12,doing,
 M13,ci,"Pipeline that runs the checks, and releases with version, changelog, tag and the Linux and Windows builds",NFR-13,doing,ccabd43
 M14,docs,Detailed README that presents the project and makes the case for it,FR-73,done,"c7ca290, 0b564fd"

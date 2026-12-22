@@ -46,7 +46,8 @@ Both the application and the binary are called **`csview`**.
   - csview runs on Windows 10 and later (x64, and ARM64 through emulation) with the same
     features. The `.exe` needs nothing but Windows itself: the C runtime is linked in, the
     WebView2 loader is static, it is a GUI-subsystem program, and it carries its icon
-    (`assets/csview.ico`, drawn from the SVG).
+    (`assets/csview.ico`, drawn from the SVG), which its window shows in the title bar
+    and the taskbar.
   - An Inno Setup installer, `csview-setup-x64.exe`, installs for the current user only,
     with no administrator prompt: under `%LOCALAPPDATA%\Programs\csview`, with a Start
     Menu entry, an uninstaller, and csview in "Open with" for `.csv` and `.tsv` files

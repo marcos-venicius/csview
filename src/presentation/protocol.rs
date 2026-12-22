@@ -9,10 +9,18 @@ use crate::application::settings::{Language, Theme};
 /// The scheme the webview loads the page from.
 pub const SCHEME: &str = "csview";
 
+/// Where the protocol's addresses start. `WebKitGTK` loads the scheme as it
+/// is, while `WebView2` does not load a scheme of its own: wry serves it
+/// there as an http host named after it.
+#[cfg(not(windows))]
+const ORIGIN: &str = "csview://localhost";
+#[cfg(windows)]
+const ORIGIN: &str = "http://csview.localhost";
+
 /// The address of `path` (which starts with `/`) on the protocol.
 #[must_use]
 pub fn url(path: &str) -> String {
-    format!("{SCHEME}://localhost{path}")
+    format!("{ORIGIN}{path}")
 }
 
 /// The page, before [`shell`] fills it in.
@@ -257,9 +265,17 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(windows))]
     fn urls() {
         assert_eq!(url("/"), "csview://localhost/");
         assert_eq!(url("/style.css"), "csview://localhost/style.css");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn urls_on_windows() {
+        assert_eq!(url("/"), "http://csview.localhost/");
+        assert_eq!(url("/style.css"), "http://csview.localhost/style.css");
     }
 
     #[test]
