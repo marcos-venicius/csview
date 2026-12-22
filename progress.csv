@@ -72,7 +72,7 @@ M10,website,"Images that react to the mouse (tilt, distortion) and content that 
 M10,website,"The app's themes and languages, to choose on the site",FR-72,done,2611d74
 M10,website,"SEO and sharing: description, structured data, robots.txt, sitemap; the top window as the Open Graph image",FR-74,done,2d46503
 M11,packaging,"install.sh, .desktop file, MIME association and PNG icons","NFR-04, NFR-04a",done,1d7e341
-M12,feature,Windows port and installer; the website covers installing on Windows,"NFR-12, NFR-04a, NFR-05a",done,"f411c75, 8e1055d, 2a12185, 327e011, 79515bc"
+M12,feature,Windows port and installer; the website covers installing on Windows,"NFR-12, NFR-04a, NFR-05a",done,"f411c75, 8e1055d, 2a12185, 327e011, 79515bc, de71a1d"
 M12,bug,"Windows: the page and its files load in WebView2 instead of a white window, and the window shows its icon",NFR-12,done,"1234980, 02d2ef3"
-M13,ci,"Pipeline that runs the checks, and releases with version, changelog, tag and the Linux and Windows builds",NFR-13,doing,ccabd43
+M13,ci,"Pipeline that runs the checks, and releases with version, changelog, tag and the Linux and Windows builds",NFR-13,done,ccabd43
 M14,docs,Detailed README that presents the project and makes the case for it,FR-73,done,"c7ca290, 0b564fd"
