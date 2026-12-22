@@ -72,5 +72,5 @@ M10,"The app's themes and languages, to choose on the site",FR-72,done,2611d74
 M10,"SEO and sharing: description, structured data, robots.txt, sitemap; the top window as the Open Graph image",FR-74,done,2d46503
 M11,"install.sh, .desktop file, MIME association and PNG icons","NFR-04, NFR-04a",done,1d7e341
 M12,Windows port and installer; the website covers installing on Windows,"NFR-12, NFR-04a, NFR-05a",doing,"f411c75, 8e1055d, 2a12185, 327e011, 79515bc"
-M13,"Pipeline that runs the checks, and releases with version, changelog, tag and the Linux and Windows builds",NFR-13,doing,
-M14,Detailed README that presents the project and makes the case for it,FR-73,to do,
+M13,"Pipeline that runs the checks, and releases with version, changelog, tag and the Linux and Windows builds",NFR-13,doing,ccabd43
+M14,Detailed README that presents the project and makes the case for it,FR-73,doing,

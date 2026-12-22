@@ -33,7 +33,7 @@ tao = "0.37.0"
 # The webview inside the window, which draws the page (NFR-01, NFR-02).
 wry = "0.56.1"
 # Tells when an open file changes on disk (FR-52): inotify on Linux, and the
-# system's own way on Windows and macOS later. mark watches its files with it.
+# system's own way on Windows. mark watches its files with it.
 notify = "8.2.2"
 
 # fork and setsid, to hand the terminal back right away (FR-01).
