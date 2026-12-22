@@ -30,6 +30,8 @@ Both the application and the binary are called **`csview`**.
   `scripts/icon-png.sh` and is also kept in the repository, so installing needs no
   image tool.
 - **NFR-05** Every new dependency needs an explicit reason, as in `mark`.
+- **NFR-05a** License: MIT, the same as `mark`, in `LICENSE` at the root and declared in
+  `Cargo.toml`.
 - **NFR-11** **Checks in the repository**, which every change passes (how to work with
   them is in `CLAUDE.md`):
   - a `commit-msg` hook that enforces Conventional Commits and refuses AI attribution,
