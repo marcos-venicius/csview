@@ -15,8 +15,9 @@ Both the application and the binary are called **`csview`**.
 - **NFR-02** The grid is drawn in HTML/CSS and **virtualized** in JS. Rust handles reading,
   indexing, filtering, sorting and saving, and sends the page only the visible rows (plus
   a margin).
-- **NFR-03** Target platform: Linux, tested on Wayland (COSMIC). Windows and macOS are out
-  of scope for v1, but no architectural decision should prevent supporting them later.
+- **NFR-03** Target platforms: Linux, tested on Wayland (COSMIC), and Windows (NFR-12).
+  macOS will not be ported by the maintainer: a port contributed by someone else is
+  welcome, and no architectural decision should stand in its way.
 - **NFR-04** Distribution: binary + `install.sh`, which builds csview and installs the
   binary, the `.desktop` file, the icon and the association with the `text/csv` MIME type
   (and `text/tab-separated-values`), so the app shows up in the launcher and in "Open
@@ -38,6 +39,35 @@ Both the application and the binary are called **`csview`**.
     `shellcheck` for shell;
   - `scripts/check.sh`, which runs all of them, the tests, and mutation testing scoped to
     what changed.
+- **NFR-12** **Windows**, in the same form as `mark`:
+  - csview runs on Windows 10 and later (x64, and ARM64 through emulation) with the same
+    features. The `.exe` needs nothing but Windows itself: the C runtime is linked in, the
+    WebView2 loader is static, it is a GUI-subsystem program, and it carries its icon
+    (`assets/csview.ico`, drawn from the SVG).
+  - An Inno Setup installer, `csview-setup-x64.exe`, installs for the current user only,
+    with no administrator prompt: under `%LOCALAPPDATA%\Programs\csview`, with a Start
+    Menu entry, an uninstaller, and csview in "Open with" for `.csv` and `.tsv` files
+    without taking over the default application, which the user picks once.
+  - The port is checked by the pipeline (NFR-13) on a Windows machine: it builds, runs
+    `csview --version`, and reads the `.exe`'s headers for the runtime, the loader, the
+    subsystem and the icon.
+  - The project website's install section offers Linux and Windows, Windows through the
+    latest release's downloads.
+- **NFR-13** **Continuous integration and releases**, in the same form as `mark`, on
+  GitHub Actions:
+  - On every push to `main`, the repository's checks (NFR-11) run on Linux, as
+    `scripts/check.sh --no-mutants` (mutation testing, scoped to a change, stays a local
+    step before committing), and the Windows build and its checks run on Windows.
+  - Versions follow Semantic Versioning, written in `Cargo.toml`. Changes are recorded in
+    `CHANGELOG.md` under `## Unreleased` as they are made. A release, made only when the
+    user asks for it, renames that heading to `## X.Y.Z — YYYY-MM-DD`, sets the version
+    in `Cargo.toml` and on the website, commits `chore(release): X.Y.Z` and tags it
+    `vX.Y.Z`.
+  - Pushing the tag publishes the release on GitHub, marked as the latest: the pipeline
+    refuses a tag that disagrees with the version the binary reports or that has no
+    section in `CHANGELOG.md`, takes that section as the release notes, and attaches the
+    Linux binary (`csview-linux-x64`), the Windows binary (`csview-windows-x64.exe`) and
+    the Windows installer (`csview-setup-x64.exe`).
 
 ## 2. Command line
 
@@ -497,7 +527,7 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 - Multiple sheets, XLSX and ODS
 - Charts
 - Collaboration
-- Windows and macOS (the architecture must not prevent them)
+- macOS: not ported by the maintainer; a contributed port is welcome (NFR-03)
 - Reading from stdin
 - Auto-save
 - Vim-style shortcuts
@@ -507,3 +537,4 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 
 - [x] Application and binary name: `csview`
 - [x] Icon: the white comma on the `mark` blue, in `assets/csview.svg`
+- [x] Windows and releases: in the same form as `mark` (NFR-12, NFR-13)
