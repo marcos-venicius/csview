@@ -166,11 +166,17 @@ GUI changes are also checked in the real session, on Wayland (COSMIC), not under
 
 `progress.csv`, at the root of the repository, lists everything done and everything left
 to do, one feature per row: `milestone`, `item`, `requirements` (FR/NFR ids from
-`REQUIREMENTS.md`), `status` (`done`, `in progress` or `to do`) and `commit`. Always keep
-it in step with the current state:
+`REQUIREMENTS.md`), `status` (`to do`, `doing` or `done`) and `commit`. Every row names at
+least one requirement that exists in `REQUIREMENTS.md`. Always keep it in step with the
+current state, in the working tree, not only at commit time:
 
-- A change that finishes, starts or adds a feature updates its rows in the same commit,
-  and a new requirement or milestone gets its rows when it is agreed.
+- `to do` → `doing` as the first step of working on a row, before any code is written,
+  so the file shows what is under way at any moment.
+- `doing` → `done` only once the work is finished: tested, checked in the real session
+  when it is a GUI change, and `scripts/check.sh` passing in full. A row goes back to
+  `doing` if a problem found later means it is not finished after all.
+- A new requirement or milestone gets its rows, as `to do`, when it is agreed.
+- A change that finishes or adds a feature commits its rows with it.
 - A commit cannot hold its own hash, so a row finished in a commit keeps an empty
   `commit` until the next commit, which fills it in.
 - Write it with a CSV writer (quote fields that hold commas), in English like the rest of

@@ -1,8 +1,8 @@
 milestone,item,requirements,status,commit
 M0,"Crate scaffold, pinned toolchain, rustfmt, clippy and Biome configuration","NFR-01, NFR-05",done,b8a8931
-M0,Commit-msg hook with its tests and mutation run,,done,ed47fa5
-M0,"Shell tooling (shfmt, shellcheck) and documentation of the checks",,done,"4dcf42e, e760013"
-M0,"scripts/check.sh: format, lint, tests and mutation runs scoped to the change",,done,"b8a8931, 80885a1, 08b154f"
+M0,Commit-msg hook with its tests and mutation run,NFR-11,done,ed47fa5
+M0,"Shell tooling (shfmt, shellcheck) and documentation of the checks",NFR-11,done,"4dcf42e, e760013"
+M0,"scripts/check.sh: format, lint, tests and mutation runs scoped to the change",NFR-11,done,"b8a8931, 80885a1, 08b154f"
 M1,Read files through mmap and a sparse row index built in the background,"NFR-06, NFR-07, NFR-08",done,cf8d03b
 M1,Detect the delimiter,FR-13,done,cf8d03b
 M1,"Detect the encoding (UTF-8 with or without BOM, Windows-1252)",FR-14,done,cf8d03b
@@ -18,14 +18,14 @@ M2,Edit bar showing the full content of the active cell (read-only),FR-34,done,a
 M2,"Status bar: rows, active cell, delimiter, encoding, ragged rows",FR-56,done,aa0d307
 M2,Values shown exactly as written in the file,FR-18,done,aa0d307
 M2,"Embedded fonts, Sereno themes, pt-BR and en-US interface","FR-59, FR-63, FR-64",done,686d32e
-M2,Open files dropped on the window,,done,e1b8943
+M2,Open files dropped on the window,"FR-03, FR-09",done,e1b8943
 M3,"Tabs: open several files, switch, close, drag to reorder, context menu, state kept per tab","FR-02, FR-06, FR-07, FR-08, FR-09, FR-11",done,4f1635c
 M3,"Settings screen: language and theme, applied at once in every tab","FR-60, FR-61, FR-62",done,3d7c008
-M3,Keyboard focus fix for Shift+Tab,,done,3441101
+M3,Keyboard focus fix for Shift+Tab,FR-68,done,3441101
 M3,"Shortcut table feeding --help, tooltips and the F1 help panel",FR-58,done,0db2518
 M3,Recent files on the start screen; window size remembered,"FR-03, FR-62",done,892ff2d
 M4a,"Column types (number, date) worked out over the whole file in the background","FR-18, FR-29",done,1d9bcbf
-M4a,"Columns with fixed options (enums), marked in the header",,done,1d9bcbf
+M4a,"Columns with fixed options (enums), marked in the header",FR-69,done,1d9bcbf
 M4a,Column titles visible in the header,FR-54,done,f39a172
 M4b,"Filter engine in the background, ignoring case and accents by default","FR-21, FR-23, FR-26, NFR-09",done,fd38352
 M4c1,Column menu: filter by values or by condition,FR-22,done,30bc8b7
@@ -58,12 +58,14 @@ M6c,Rename a column title,FR-35,done,f2eeb99
 M6c,"Insert, delete and duplicate rows, also with a filter active","FR-36, FR-37",done,f2eeb99
 M6c,Cut (Ctrl+X) and paste a block of cells (Ctrl+V),FR-44,done,f2eeb99
 M6d,Changes on disk while open; reload with Ctrl+R,"FR-52, FR-53",done,bdacb6f
-M7a,"Insert, delete, rename and duplicate columns",FR-38,done,
-M7a,Reorder columns by dragging the header,FR-39,done,
+M7a,"Insert, delete, rename and duplicate columns",FR-38,done,6915dbc
+M7a,Reorder columns by dragging the header,FR-39,done,6915dbc
 M7b,Resize columns; double-click fits the content,FR-40,to do,
 M7b,Freeze the first row and the first column,FR-41,to do,
 M7b,Hide and unhide columns,FR-42,to do,
-M8,"Project website, like mark's: features, examples and screenshots of the app",,to do,
-M8,"Images that react to the mouse (tilt, distortion) and content that appears as the page scrolls",,to do,
-M8,"The app's themes and languages, to choose on the site",,to do,
-M9,"install.sh, .desktop file, MIME association and PNG icons","NFR-04, NFR-04a",to do,
+M8,"Dropdowns of the app's own, in its style, replacing every native select",FR-66,to do,
+M9,"New file: Ctrl+N, menu and start screen; Untitled tab, Save as on first save","FR-03, FR-65",to do,
+M10,"Project website, like mark's: features, examples and screenshots of the app",FR-70,to do,
+M10,"Images that react to the mouse (tilt, distortion) and content that appears as the page scrolls",FR-71,to do,
+M10,"The app's themes and languages, to choose on the site",FR-72,to do,
+M11,"install.sh, .desktop file, MIME association and PNG icons","NFR-04, NFR-04a",to do,

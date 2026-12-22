@@ -25,6 +25,15 @@ Both the application and the binary are called **`csview`**.
   one `<rect>` and one `<path>`, so that ImageMagick can generate the PNG from it. The PNG
   for the `.desktop` file is generated from the SVG and is also kept in the repository.
 - **NFR-05** Every new dependency needs an explicit reason, as in `mark`.
+- **NFR-11** **Checks in the repository**, which every change passes (how to work with
+  them is in `CLAUDE.md`):
+  - a `commit-msg` hook that enforces Conventional Commits and refuses AI attribution,
+    with its own tests and mutation run;
+  - formatters and linters for every language, strict and at pinned versions: `rustfmt`
+    and `clippy` for Rust, Biome for JS, CSS, HTML, JSON and Markdown, `shfmt` and
+    `shellcheck` for shell;
+  - `scripts/check.sh`, which runs all of them, the tests, and mutation testing scoped to
+    what changed.
 
 ## 2. Command line
 
@@ -34,7 +43,8 @@ Both the application and the binary are called **`csview`**.
   attached to the terminal.
 - **FR-02** `csview a.csv b.csv` opens the files in **tabs** in the same window.
 - **FR-03** `csview` with no arguments opens the start screen: an "Open file" button, a
-  drag-and-drop area and the list of **recent files** (the last 10).
+  "New file" button (FR-65), a drag-and-drop area and the list of **recent files** (the
+  last 10).
 - **FR-04** Flags:
   - `--delimiter <c>`: forces the delimiter (`,` `;` `\t` `|` or another character)
   - `--encoding <utf-8|windows-1252|latin-1>`: forces the encoding
@@ -55,7 +65,10 @@ They work as in `mark`:
 - **FR-08** Tabs can be dragged to reorder them. Right-clicking offers: close, close
   others, close tabs to the right, close tabs to the left and close all.
 - **FR-09** Opening (through the file picker or by dragging) a file that is already in a
-  tab brings that tab to the front instead of opening a second one.
+  tab brings that tab to the front instead of opening a second one. Files dropped on the
+  window open each in a tab, in the order dropped; anything dropped with them that is
+  not a file (a folder) is left alone, and a drop with no file says so in the status
+  bar.
 - **FR-10** Running `csview` again in the terminal opens its own window.
 - **FR-11** **Unlike `mark`:** each tab keeps its state alive in Rust (index, filters,
   sorting, pending edits, undo history, scroll position, selection, widths and
@@ -110,6 +123,14 @@ They work as in `mark`:
   - right-align numbers;
   - enable numeric and date operators in filters;
   - sort numerically or chronologically.
+- **FR-69** **Columns with fixed options.** A column whose values are a few, each used
+  again and again (a status, a state, a category), is found in the same whole-file scan
+  as the types (FR-18): it has at most 50 distinct non-blank values, and at least 10
+  times as many non-blank cells as distinct values, so a short column of names, all
+  different, is not one. It does not depend on the type: a number column can have fixed
+  options too. Such a column shows an icon before its title, its filter opens on the
+  values list (FR-21), and editing one of its cells offers the options in a list that
+  follows what is typed, while any text is still accepted (FR-33).
 - **FR-19** **Saving preserves the original dialect**: delimiter, encoding, BOM, line
   endings and quotes only where needed. "Save as" allows changing the delimiter and the
   encoding.
@@ -284,6 +305,11 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 
 - **FR-48** **Manual save** (`Ctrl+S`) and **Save as** (`Ctrl+Shift+S`). **There is no
   auto-save.**
+- **FR-65** **New file.** `Ctrl+N`, an item in the menu and the start screen's "New file"
+  button open a new tab, "Untitled", holding a CSV with a header of one column with an
+  empty title and no rows, ready for every edit an open file allows. Nothing is written
+  to disk until it is saved: the first `Ctrl+S` opens Save as, writing UTF-8 with commas
+  by default. Closing it unsaved asks, as for any tab with changes (FR-12).
 - **FR-49** Edits live in an in-memory layer on top of the original file, which is never
   touched before saving.
 - **FR-50** On save, the app writes to a temporary file in the same folder and then swaps
@@ -328,8 +354,16 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
   list lives in a single place in the code and feeds both `--help` and a help panel
   (`F1`), as in `mark`.
 - **FR-59** Fonts embedded in the binary, so the app looks the same on any machine.
+- **FR-66** **Dropdowns in the app's style.** Every list to choose from (the file options,
+  the column menu's type, format and condition, Save as's delimiter and encoding, and any
+  added later) is csview's own control, drawn with the app's theme, never the system's
+  native select. How it is used from the keyboard is settled when it is built.
 
 ## 12. Shortcuts (Google Sheets style, no Vim shortcuts)
+
+- **FR-68** The shortcuts are those in the table below. They work with the keys as
+  WebKitGTK reports them: a key it does not name, such as Tab held with Shift, is read
+  by its physical key.
 
 | Shortcut                                | Action                                          |
 | --------------------------------------- | ----------------------------------------------- |
@@ -352,6 +386,7 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 | `Ctrl+F`                                | Find                                            |
 | `Ctrl+G`                                | Go to row                                       |
 | `Ctrl+S` / `Ctrl+Shift+S`               | Save / save as                                  |
+| `Ctrl+N`                                | New file                                        |
 | `Ctrl+O`                                | Open file                                       |
 | `Ctrl+R`                                | Reload from disk                                |
 | `Ctrl+T` / `Ctrl+W`                     | New tab / close tab                             |
@@ -382,7 +417,16 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
   locale (FR-18). All interface text comes from one translation file per language, and no
   text is hardcoded.
 
-## 14. Out of scope for v1
+## 14. Project website
+
+- **FR-70** A website that presents csview, in the spirit of `mark`'s (`~/tools/mark/docs`)
+  but more modern: its features, examples and screenshots of the app. Hosting, how the
+  screenshots are made and the details are settled when it is built.
+- **FR-71** Images on the site react to the mouse (tilt, distortion), and content appears
+  as the page scrolls.
+- **FR-72** The site offers the app's themes and languages, chosen on the site.
+
+## 15. Out of scope for v1
 
 - Formulas, cell formatting and conditional colors
 - Multiple sheets, XLSX and ODS
@@ -394,7 +438,7 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 - Vim-style shortcuts
 - Global search as a filter (Find covers this use)
 
-## 15. Open items
+## 16. Open items
 
 - [x] Application and binary name: `csview`
 - [x] Icon: the white comma on the `mark` blue, in `assets/csview.svg`
