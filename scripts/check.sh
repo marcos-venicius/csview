@@ -151,8 +151,10 @@ fi
 js_changed=()
 while IFS= read -r file; do
   # page/dom/ is the page's DOM glue, kept thin and checked by running
-  # csview (CLAUDE.md, "Tests and mutation testing").
-  if [[ -f ${file} && ${file} == *.js && ${file} != *.test.js && ${file} != */page/dom/* ]]; then
+  # csview, and docs/dom/ the website's, checked in a browser (CLAUDE.md,
+  # "Tests and mutation testing").
+  if [[ -f ${file} && ${file} == *.js && ${file} != *.test.js && ${file} != */page/dom/* &&
+    ${file} != docs/dom/* ]]; then
     js_changed+=("${file}")
   fi
 done <<<"${changed}"

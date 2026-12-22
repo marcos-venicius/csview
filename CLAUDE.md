@@ -26,7 +26,8 @@ next session. When code and `REQUIREMENTS.md` disagree, stop and ask which one i
 
 **English everywhere in the repository.** Code, identifiers, comments, commit messages,
 documentation, test names and log messages are written in US English. The only
-Portuguese in the repository is the pt-BR translation file of the UI strings.
+Portuguese in the repository is in the pt-BR translation files: the app's UI strings and
+the website's (`docs/i18n/`), each with its en-US twin keyed alike.
 
 **Git belongs to the user.** Never run a git command that writes (`commit`, `push`,
 `merge`, `rebase`, `reset`, `tag`, `stash`, `branch -d`, `--amend`, `--force`) unless the
@@ -96,11 +97,11 @@ as caught: the tests never pass with it. `scripts/check.sh` accepts cargo-mutant
 status 3 (timeouts, nothing missed) for that reason.
 
 The GUI glue is the one exception, because it needs a display: `src/main.rs`,
-`src/presentation/window.rs` and the page's DOM code under `src/presentation/page/dom/`.
-They are excluded from mutation (`.cargo/mutants.toml`, `scripts/check.sh`), checked by
-running csview in the real session, and kept thin: any decision that can be made without
-a window or the DOM goes in a tested module (`src/presentation/*.rs`,
-`src/presentation/page/lib/`).
+`src/presentation/window.rs`, the page's DOM code under `src/presentation/page/dom/` and
+the website's under `docs/dom/`. They are excluded from mutation (`.cargo/mutants.toml`,
+`scripts/check.sh`), checked by running csview in the real session (the website, in a
+browser), and kept thin: any decision that can be made without a window or the DOM goes
+in a tested module (`src/presentation/*.rs`, `src/presentation/page/lib/`, `docs/lib/`).
 
 **No surviving mutant in changed code.** A surviving mutant means a missing or weak test:
 strengthen the test, do not delete the mutant. If a mutant is truly equivalent (the

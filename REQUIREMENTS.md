@@ -445,11 +445,21 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 ## 14. Project website
 
 - **FR-70** A website that presents csview, in the spirit of `mark`'s (`~/tools/mark/docs`)
-  but more modern: its features, examples and screenshots of the app. Hosting, how the
-  screenshots are made and the details are settled when it is built.
+  but more modern: its features, examples and screenshots of the app.
+  - It is static files in `docs/`, with no build step, served later by GitHub Pages from
+    `main` → `/docs` once the repository is on GitHub (the owner's step). Nothing is
+    fetched from elsewhere: no CDN, analytics or font service.
+  - At the top, a window of csview rebuilt in HTML, which follows the theme chosen on the
+    site; further down, real screenshots of the app, taken on the desktop.
+  - No install section until the installer exists (NFR-04): it comes with that task.
+  - The top of the page names the version and the size of the release binary (as
+    `ls -l target/release/csview` gives it, in MB), both written by hand and updated
+    with every version.
 - **FR-71** Images on the site react to the mouse (tilt, distortion), and content appears
   as the page scrolls.
-- **FR-72** The site offers the app's themes and languages, chosen on the site.
+- **FR-72** The site offers the app's themes and languages, chosen on the site. It opens in
+  pt-BR when the browser prefers Portuguese and in en-US otherwise; a switcher changes it,
+  and the choice is kept in the browser.
 
 ## 15. Out of scope for v1
 

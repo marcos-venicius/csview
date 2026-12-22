@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en-US">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-i18n="meta.title">csview — a CSV viewer and editor for very large files</title>
+    <meta
+      name="description"
+      content="csview opens CSV files of millions of rows at once and lets you filter, sort, find and edit them like a spreadsheet. One Rust binary for Linux."
+    />
+    <link rel="icon" href="csview.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#f6f4f0" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#171a1d" media="(prefers-color-scheme: dark)" />
+    <link rel="stylesheet" href="style.css" />
+    <!-- Before the first paint, so that a theme chosen before shows at once.
+         The names are the app's, repeated here because dom/site.js has not
+         arrived yet; one it no longer has leaves the desktop in charge. -->
+    <script>
+      try {
+        const theme = localStorage.getItem("csview.site.theme");
+        if (theme === "sereno-light" || theme === "sereno-dark") {
+          document.documentElement.dataset.theme = theme;
+        }
+      } catch {
+        // Storage turned off: the desktop's palette is a fine answer.
+      }
+    </script>
+    <script type="module" src="dom/site.js"></script>
+  </head>
+  <body>
+    <header id="nav">
+      <div class="wrap">
+        <a class="brand" href="#top">
+          <img src="csview.svg" width="26" height="26" alt="" />
+          csview
+        </a>
+        <nav class="nav-links">
+          <a href="#features" data-i18n="nav.features">Features</a>
+          <a href="#screens" data-i18n="nav.screens">Screenshots</a>
+          <a href="#shortcuts" data-i18n="nav.shortcuts">Shortcuts</a>
+          <a href="#how" data-i18n="nav.how">How it works</a>
+        </nav>
+        <div class="nav-tools">
+          <fieldset class="switch" aria-label="Language" data-i18n-label="nav.language">
+            <button type="button" data-language="en-US" aria-pressed="true">EN</button>
+            <button type="button" data-language="pt-BR" aria-pressed="false">PT</button>
+          </fieldset>
+          <div class="theme-picker">
+            <button
+              id="theme"
+              class="icon-button"
+              type="button"
+              aria-label="Theme"
+              title="Theme"
+              data-i18n-label="nav.theme"
+              aria-haspopup="true"
+              aria-expanded="false"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 3a9 9 0 0 0 0 18z" class="filled" />
+              </svg>
+            </button>
+            <div id="theme-menu" role="menu" aria-labelledby="theme" hidden>
+              <button type="button" role="menuitemradio" value="system" aria-checked="true" data-i18n="theme.system">System</button>
+              <button type="button" role="menuitemradio" value="sereno-light" aria-checked="false" data-i18n="theme.sereno-light">Sereno Light</button>
+              <button type="button" role="menuitemradio" value="sereno-dark" aria-checked="false" data-i18n="theme.sereno-dark">Sereno Dark</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <section id="hero">
+        <div class="glow" aria-hidden="true"></div>
+        <div class="wrap">
+          <!-- The version and the release binary's size are written by hand,
+               since the page fetches nothing; tests/site.rs holds the version
+               to Cargo.toml, and the size is measured again with each version
+               (FR-70). -->
+          <p class="hero-tag reveal">
+            <b>v0.1.0</b>
+            <b>4.4 MB</b>
+            <span data-i18n="hero.tag">one binary · Linux · works offline</span>
+          </p>
+          <h1 class="reveal">
+            <span data-i18n="hero.title">CSV files too big for a spreadsheet,</span>
+            <em data-i18n="hero.title_end">open in an instant.</em>
+          </h1>
+          <p class="hero-sub reveal" data-i18n="hero.sub">
+            A light tool for one job: csview opens files of tens of millions of rows at once,
+            and lets you filter, sort, find and edit them with the keys you already know from
+            Google Sheets, without the weight of an office suite.
+          </p>
+          <div class="hero-command reveal">
+            <span class="prompt">$</span>
+            <code>csview sales.csv</code>
+          </div>
+          <ul class="hero-facts reveal">
+            <li data-i18n="hero.fact_size">20 million rows indexed in seconds</li>
+            <li data-i18n="hero.fact_screen">First screen in milliseconds</li>
+            <li data-i18n="hero.fact_save">Atomic saves, same dialect</li>
+            <li data-i18n="hero.fact_offline">No browser bundled, no network</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="showcase" aria-label="The csview window" data-i18n-label="showcase.label">
+        <div class="wrap">
+          <!-- Not a screenshot: the window rebuilt in the page, so that it
+               follows the theme chosen here and stays sharp. -->
+          <div class="tilt reveal">
+            <!-- Rebuilt from the app's own markup, icons and styles
+                 (src/presentation/page/index.html and style.css): a part
+                 changed there should be changed here. -->
+            <div class="window" aria-hidden="true">
+              <div class="w-tabs">
+                <span class="w-tab current"><span class="w-modified">●</span><span class="w-tab-name">sales.csv</span><span class="w-close">×</span></span>
+                <span class="w-tab"><span class="w-tab-name">customers.csv</span><span class="w-close">×</span></span>
+                <span class="w-icon w-new"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></span>
+              </div>
+              <div class="w-toolbar">
+                <span class="w-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18V6a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v2" /><path d="M3 18l2.4-6.6A2 2 0 0 1 7.3 10H21l-2.6 7.2A2 2 0 0 1 16.5 18.6H4z" /></svg></span><span class="w-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z" /><path d="M8 4v5h7V4" /><path d="M8 20v-6h8v6" /></svg></span><span class="w-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg></span><span class="w-icon off"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg></span><span class="w-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></svg></span><span class="w-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h13l-5 6.5V18l-3-1.5v-5z" /><path d="M16 14l5 5M21 14l-5 5" /></svg></span><span class="w-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" /><path d="M9 12h6M9 16h6" /></svg></span><span class="w-icon end"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.4" /><path d="M12 17h.01" /></svg></span><span class="w-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" /><circle cx="15" cy="6" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="18" r="2" /></svg></span>
+              </div>
+              <div class="w-editbar">
+                <span class="w-cell-ref">D · 3</span>
+                <span class="w-cell-content">61351.86</span>
+              </div>
+              <div class="w-sortbar">
+                <span class="w-sortbar-label" data-i18n="showcase.sorted">Sorted by:</span>
+                <span class="w-chip">amount ↓<i>×</i></span>
+                <span class="w-chip">city ↑<i>×</i></span>
+                <span class="w-link" data-i18n="showcase.clear_sort">Clear sort</span>
+              </div>
+              <div class="w-grid">
+                <div class="w-row head">
+                  <span class="w-corner"></span><span class="w-title"><span class="w-title-text">id</span><span class="w-menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg></span></span><span class="w-title"><svg aria-hidden="true" class="options-icon" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></svg><span class="w-title-text">name</span><span class="w-menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg></span></span><span class="w-title"><svg aria-hidden="true" class="options-icon" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></svg><span class="w-title-text">city</span><span class="w-sort-mark">↑2</span><span class="w-menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg></span></span><span class="w-title"><span class="w-title-text">amount</span><span class="w-sort-mark">↓1</span><span class="w-menu filtered"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg></span></span><span class="w-title"><span class="w-title-text">date</span><span class="w-menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg></span></span><span class="w-title"><span class="w-title-text">notes</span><span class="w-menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg></span></span>
+                </div>
+                  <div class="w-row"><span class="w-number">1</span><span class="w-cell numeric">0</span><span class="w-cell">Márcia</span><span class="w-cell">Rio de Janeiro, RJ</span><span class="w-cell numeric">98268.44</span><span class="w-cell">2026-11-23</span><span class="w-cell">first order</span></div>
+                  <div class="w-row"><span class="w-number">2</span><span class="w-cell numeric">41</span><span class="w-cell">Íris</span><span class="w-cell">Belém, PA</span><span class="w-cell numeric">94214.47</span><span class="w-cell">2026-12-21</span><span class="w-cell">paid in cash</span></div>
+                  <div class="w-row"><span class="w-number selected active">3</span><span class="w-cell numeric">7</span><span class="w-cell">Bruno</span><span class="w-cell">Florianópolis, SC</span><span class="w-cell numeric active">61351.86</span><span class="w-cell">2026-11-24</span><span class="w-cell">late, then ↵ on time</span></div>
+                  <div class="w-row"><span class="w-number selected">4</span><span class="w-cell numeric">12</span><span class="w-cell">Carla</span><span class="w-cell">Natal, RN</span><span class="w-cell numeric selected">48268.44</span><span class="w-cell">2026-11-03</span><span class="w-cell"></span></div>
+                  <div class="w-row"><span class="w-number">5</span><span class="w-cell numeric">93</span><span class="w-cell">Márcia</span><span class="w-cell">Belém, PA</span><span class="w-cell numeric">39586.19</span><span class="w-cell">2026-12-02</span><span class="w-cell">gift</span></div>
+                  <div class="w-row"><span class="w-number">6</span><span class="w-cell numeric">3</span><span class="w-cell">Íris</span><span class="w-cell">Rio de Janeiro, RJ</span><span class="w-cell numeric">22718.00</span><span class="w-cell">2026-10-30</span><span class="w-cell">returned</span></div>
+                  <div class="w-row"><span class="w-number">7</span><span class="w-cell numeric">58</span><span class="w-cell">Bruno</span><span class="w-cell">Natal, RN</span><span class="w-cell numeric">9586.19</span><span class="w-cell">2026-11-11</span><span class="w-cell"></span></div>
+              </div>
+              <div class="w-status">
+                <span data-i18n="showcase.rows">12,480 of 20,000,000 rows</span>
+                <span data-i18n="showcase.cell">Row 3, column D (amount)</span>
+                <span data-i18n="showcase.count">Count: 2 · Sum: 109,620.30</span>
+                <span class="w-end" data-i18n="showcase.delimiter">Delimiter: comma</span>
+                <span>UTF-8</span>
+              </div>
+            </div>
+            <div class="sheen" aria-hidden="true"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="light">
+        <div class="wrap">
+          <h2 class="reveal" data-i18n="light.title">Light on purpose, strong where it counts</h2>
+          <p class="lead reveal" data-i18n="light.lead">
+            A CSV file is text. Opening it should not mean starting a whole office suite, nor
+            stopping at the row where a spreadsheet gives up.
+          </p>
+          <div class="figures">
+            <div class="figure reveal">
+              <strong data-i18n="light.size.figure">4.4 MB</strong>
+              <span data-i18n="light.size.text">The whole app: one binary, fonts and interface included, using the webview your system already has.</span>
+            </div>
+            <div class="figure reveal">
+              <strong data-i18n="light.screen.figure">7 ms</strong>
+              <span data-i18n="light.screen.text">To show the first screen of a 1.2 GB file of 20 million rows, with no splash screen and no waiting for the rest.</span>
+            </div>
+            <div class="figure reveal">
+              <strong data-i18n="light.rows.figure">20,000,000</strong>
+              <span data-i18n="light.rows.text">Rows indexed in under two seconds, where a spreadsheet stops at 1,048,576.</span>
+            </div>
+          </div>
+          <p class="note reveal" data-i18n="light.note">Measured on csview's own test file, 20 million rows and 1.2 GB, on an ordinary laptop.</p>
+        </div>
+      </section>
+
+      <section id="features">
+        <div class="wrap">
+          <h2 class="reveal" data-i18n="features.title">A spreadsheet's comfort, without its limits</h2>
+          <div class="cards">
+            <article class="card reveal">
+              <h3 data-i18n="features.big.title">Built for big files</h3>
+              <p data-i18n="features.big.text">The file is mapped, never loaded whole. Rows are indexed in the background while you already scroll, with the progress in the status bar.</p>
+            </article>
+            <article class="card reveal">
+              <h3 data-i18n="features.filter.title">Filter and sort</h3>
+              <p data-i18n="features.filter.text">Filter any column by its values or by a condition, numbers and dates included, and sort by several columns at once, all off the main thread.</p>
+            </article>
+            <article class="card reveal">
+              <h3 data-i18n="features.find.title">Find and go to row</h3>
+              <p data-i18n="features.find.text">Find text or a regular expression, ignoring case and accents, cell by cell; jump to any row by its number in the file.</p>
+            </article>
+            <article class="card reveal">
+              <h3 data-i18n="features.edit.title">Edit like a sheet</h3>
+              <p data-i18n="features.edit.text">Type into a cell, paste blocks, add, delete and duplicate rows and columns, with undo and redo for every step.</p>
+            </article>
+            <article class="card reveal">
+              <h3 data-i18n="features.columns.title">Columns your way</h3>
+              <p data-i18n="features.columns.text">Drag columns to reorder them, resize, hide and freeze them; columns with a few repeated values offer them as options.</p>
+            </article>
+            <article class="card reveal">
+              <h3 data-i18n="features.dialect.title">It reads the file right</h3>
+              <p data-i18n="features.dialect.text">Delimiter, encoding and header are detected; quoted line breaks and ragged rows are handled. Saving keeps the file's own dialect.</p>
+            </article>
+            <article class="card reveal">
+              <h3 data-i18n="features.safe.title">Your data stays safe</h3>
+              <p data-i18n="features.safe.text">Edits live apart from the file until you save, and a save swaps the file in at once. A file changed on disk is noticed and can be reloaded.</p>
+            </article>
+            <article class="card reveal">
+              <h3 data-i18n="features.tabs.title">Tabs and themes</h3>
+              <p data-i18n="features.tabs.text">Several files in tabs, the Sereno themes in light and dark, and the interface in English or Brazilian Portuguese.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="screens">
+        <div class="wrap">
+          <h2 class="reveal" data-i18n="screens.title">See it at work</h2>
+          <div class="shots">
+            <figure class="reveal">
+              <div class="tilt"><img src="shots/filter.png" alt="The column menu filtering by values" data-i18n-alt="screens.filter" loading="lazy" /><div class="sheen" aria-hidden="true"></div></div>
+              <figcaption data-i18n="screens.filter">The column menu filtering by values</figcaption>
+            </figure>
+            <figure class="reveal">
+              <div class="tilt"><img src="shots/find.png" alt="Find, cell by cell, across the file" data-i18n-alt="screens.find" loading="lazy" /><div class="sheen" aria-hidden="true"></div></div>
+              <figcaption data-i18n="screens.find">Find, cell by cell, across the file</figcaption>
+            </figure>
+            <figure class="reveal">
+              <div class="tilt"><img src="shots/edit.png" alt="Editing a cell, its column's options offered" data-i18n-alt="screens.edit" loading="lazy" /><div class="sheen" aria-hidden="true"></div></div>
+              <figcaption data-i18n="screens.edit">Editing a cell, its column's options offered</figcaption>
+            </figure>
+            <figure class="reveal">
+              <div class="tilt"><img src="shots/columns.png" alt="The column menu: insert, move, hide, freeze" data-i18n-alt="screens.columns" loading="lazy" /><div class="sheen" aria-hidden="true"></div></div>
+              <figcaption data-i18n="screens.columns">The column menu: insert, move, hide, freeze</figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="shortcuts">
+        <div class="wrap">
+          <h2 class="reveal" data-i18n="shortcuts.title">The keys you already know</h2>
+          <p class="lead reveal" data-i18n="shortcuts.lead">Google Sheets' shortcuts, and F1 for the whole list.</p>
+          <div class="keys reveal">
+            <div class="key-row"><span class="combo"><kbd data-keys>Ctrl+F</kbd></span><span data-i18n="shortcuts.find">Find</span></div>
+            <div class="key-row"><span class="combo"><kbd data-keys>Ctrl+G</kbd></span><span data-i18n="shortcuts.go_to_row">Go to row</span></div>
+            <div class="key-row"><span class="combo"><kbd data-keys>Alt+↓</kbd></span><span data-i18n="shortcuts.column_menu">Filter and sort a column</span></div>
+            <div class="key-row"><span class="combo"><kbd data-keys>Ctrl+Shift+L</kbd></span><span data-i18n="shortcuts.clear_filters">Clear filters</span></div>
+            <div class="key-row"><span class="combo"><kbd data-keys>F2</kbd></span><span data-i18n="shortcuts.edit">Edit the cell</span></div>
+            <div class="key-row"><span class="combo"><kbd data-keys>Ctrl+C</kbd><kbd data-keys>Ctrl+V</kbd></span><span data-i18n="shortcuts.copy_paste">Copy and paste blocks</span></div>
+            <div class="key-row"><span class="combo"><kbd data-keys>Ctrl+Alt+=</kbd></span><span data-i18n="shortcuts.insert_rows">Insert rows</span></div>
+            <div class="key-row"><span class="combo"><kbd data-keys>Ctrl+Z</kbd><kbd data-keys>Ctrl+Y</kbd></span><span data-i18n="shortcuts.undo_redo">Undo and redo</span></div>
+            <div class="key-row"><span class="combo"><kbd data-keys>Ctrl+S</kbd></span><span data-i18n="shortcuts.save">Save</span></div>
+            <div class="key-row"><span class="combo"><kbd data-keys>Ctrl+T</kbd><kbd data-keys>Ctrl+W</kbd></span><span data-i18n="shortcuts.tabs">Open and close tabs</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="how">
+        <div class="wrap">
+          <h2 class="reveal" data-i18n="how.title">How it works</h2>
+          <ol class="steps">
+            <li class="reveal">
+              <h3 data-i18n="how.map.title">Mapped, not loaded</h3>
+              <p data-i18n="how.map.text">The file is memory-mapped, and only what is on screen is ever decoded.</p>
+            </li>
+            <li class="reveal">
+              <h3 data-i18n="how.index.title">A sparse index</h3>
+              <p data-i18n="how.index.text">One pass in the background marks a checkpoint every few thousand rows; reaching a row means a short scan from the nearest one.</p>
+            </li>
+            <li class="reveal">
+              <h3 data-i18n="how.grid.title">A virtual grid</h3>
+              <p data-i18n="how.grid.text">The window draws only the rows and columns in view, so scrolling twenty million rows feels like scrolling twenty.</p>
+            </li>
+            <li class="reveal">
+              <h3 data-i18n="how.edits.title">Edits on top</h3>
+              <p data-i18n="how.edits.text">Changes are kept as a layer over the file, written out to a new file that replaces the old one only when it is complete.</p>
+            </li>
+          </ol>
+          <p class="stack reveal" data-i18n="how.stack">One Rust binary on tao and wry, using the system's webview: no browser bundled, no frontend build.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer id="footer">
+      <div class="wrap">
+        <span class="brand small"><img src="csview.svg" width="18" height="18" alt="" /> csview</span>
+        <span data-i18n="footer.fonts">Set in Inter and JetBrains Mono. Nothing on this page is fetched from elsewhere.</span>
+      </div>
+    </footer>
+  </body>
+</html>
