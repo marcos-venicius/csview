@@ -73,6 +73,14 @@ while the interface never stops responding.
   data, `Shift` to select, `F2` or typing to edit, `Ctrl+Space` and
   `Shift+Space` for whole columns and rows. `F1` lists every shortcut.
 
+## Screenshots
+
+| Filtering a column by its values                                                                                      | Finding across the file, accents ignored                                                                  |
+| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| <img alt="The column menu filtering the city column by values, with the count of each" src="docs/shots/filter.png" /> | <img alt="Find highlighting every Belém for belem, 3 of 3,332,992" src="docs/shots/find.png" />           |
+| **Editing a cell, its column's options offered**                                                                      | **The column title menu: insert, duplicate, hide, freeze**                                                |
+| <img alt="A name cell being edited, with the column's names offered in a list" src="docs/shots/edit.png" />           | <img alt="The menu of the city column's title, the whole column selected" src="docs/shots/columns.png" /> |
+
 ## The numbers
 
 Measured with the project's own tools (see "Development") on a file of 20

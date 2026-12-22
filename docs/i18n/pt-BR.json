@@ -69,7 +69,7 @@
   "nav.screens": "Telas",
   "nav.shortcuts": "Atalhos",
   "nav.theme": "Tema",
-  "screens.columns": "O menu da coluna: inserir, mover, ocultar, congelar",
+  "screens.columns": "O menu do título da coluna: inserir, duplicar, ocultar, congelar",
   "screens.edit": "Editando uma célula, com as opções da coluna",
   "screens.filter": "O menu da coluna filtrando por valores",
   "screens.find": "Busca célula a célula no arquivo inteiro",

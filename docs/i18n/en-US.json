@@ -69,7 +69,7 @@
   "nav.screens": "Screenshots",
   "nav.shortcuts": "Shortcuts",
   "nav.theme": "Theme",
-  "screens.columns": "The column menu: insert, move, hide, freeze",
+  "screens.columns": "The column title menu: insert, duplicate, hide, freeze",
   "screens.edit": "Editing a cell, its column's options offered",
   "screens.filter": "The column menu filtering by values",
   "screens.find": "Find, cell by cell, across the file",

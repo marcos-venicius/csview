@@ -66,11 +66,11 @@ M7b,Hide and unhide columns,FR-42,done,7a7cf53
 M7b,No system context menu: a right click opens only csview's own menus,FR-67,done,7a7cf53
 M8,"Dropdowns of the app's own, in its style, replacing every native select",FR-66,done,016523d
 M9,"New file: Ctrl+N and the start screen; Untitled tab, Save as on first save","FR-03, FR-65",done,9847555
-M10,"Project website, like mark's: features, examples and screenshots of the app",FR-70,doing,"2611d74, 1d7e341"
+M10,"Project website, like mark's: features, examples and screenshots of the app",FR-70,done,"2611d74, 1d7e341"
 M10,"Images that react to the mouse (tilt, distortion) and content that appears as the page scrolls",FR-71,done,2611d74
 M10,"The app's themes and languages, to choose on the site",FR-72,done,2611d74
 M10,"SEO and sharing: description, structured data, robots.txt, sitemap; the top window as the Open Graph image",FR-74,done,2d46503
 M11,"install.sh, .desktop file, MIME association and PNG icons","NFR-04, NFR-04a",done,1d7e341
 M12,Windows port and installer; the website covers installing on Windows,"NFR-12, NFR-04a, NFR-05a",doing,"f411c75, 8e1055d, 2a12185, 327e011, 79515bc"
 M13,"Pipeline that runs the checks, and releases with version, changelog, tag and the Linux and Windows builds",NFR-13,doing,ccabd43
-M14,Detailed README that presents the project and makes the case for it,FR-73,doing,
+M14,Detailed README that presents the project and makes the case for it,FR-73,done,c7ca290
