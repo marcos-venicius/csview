@@ -269,6 +269,7 @@ impl App {
             Message::Rows { tab, first, count } => self.rows(tab, first, count),
             Message::View { tab, view } => self.view(tab, view),
             Message::NewTab => self.new_tab(),
+            Message::NewFile { here } => self.new_file(here),
             Message::SelectTab { index } => self.select_tab(index),
             Message::CloseTabs { index, scope } => self.close_tabs(index, scope),
             Message::MoveTab { from, to } => self.move_tab(from, to),
@@ -405,7 +406,7 @@ impl App {
                 } else {
                     "app.title_with_file"
                 },
-                &[("file", &sheet.name())],
+                &[("file", &sheet.name(&self.strings))],
             ),
             None => self.strings.text("app.name").to_owned(),
         };
@@ -524,15 +525,15 @@ impl App {
             Opening::Forward(index) => Ok(index),
             Opening::Here => {
                 let chosen = self.chosen_for(&path);
-                let sheet = self.load(path, chosen)?;
-                self.remember_recent(sheet.path());
+                let sheet = self.load(path.clone(), chosen)?;
+                self.remember_recent(&path);
                 self.tabs.active_mut().content = Some(sheet);
                 Ok(self.tabs.active_index())
             }
             Opening::NewTab => {
                 let chosen = self.chosen_for(&path);
-                let sheet = self.load(path, chosen)?;
-                self.remember_recent(sheet.path());
+                let sheet = self.load(path.clone(), chosen)?;
+                self.remember_recent(&path);
                 self.tabs.add(Some(sheet));
                 Ok(self.tabs.active_index())
             }
@@ -557,11 +558,14 @@ impl App {
         let Some(sheet) = &active.content else {
             return;
         };
+        // A new file has nothing on disk to read again (FR-65).
+        let Some(path) = sheet.path().map(Path::to_owned) else {
+            return;
+        };
         if !sheet.may_reread(discard) {
             self.script(&format!("window.csview.reopenAsk({tab})"));
             return;
         }
-        let path = sheet.path().to_owned();
         match self.load(path.clone(), options) {
             Ok(sheet) => {
                 self.tabs.active_mut().content = Some(sheet);
@@ -592,7 +596,9 @@ impl App {
             self.script(&format!("window.csview.reloadAsk({tab})"));
             return;
         }
-        let (path, options) = (sheet.path().to_owned(), sheet.options());
+        let (Some(path), options) = (sheet.path().map(Path::to_owned), sheet.options()) else {
+            return;
+        };
         let Some(old) = self.tabs.by_id_mut(tab).and_then(|tab| tab.content.take()) else {
             return;
         };
@@ -639,9 +645,10 @@ impl App {
         let options = chosen.or(self.command_line).or(self.settings.files);
         let document = Document::open(Arc::new(file), &options.overrides())
             .map_err(|OpenError::Binary| self.strings.fill("status.binary", &[("file", &name)]))?;
+        let zoom = recent::zoom(&self.state.load().recent, &path);
         let mut sheet = self.sheet_for(path, document, chosen);
         sheet.read_as(stamp);
-        sheet.zoom = recent::zoom(&self.state.load().recent, sheet.path());
+        sheet.zoom = zoom;
         Ok(sheet)
     }
 
@@ -690,7 +697,10 @@ impl App {
         if !sheet.is_modified() || sheet.lock() != Lock::Open {
             return;
         }
-        let path = sheet.path().to_owned();
+        // A new file is saved the first time through Save as (FR-65).
+        let Some(path) = sheet.path().map(Path::to_owned) else {
+            return;
+        };
         let dialect = sheet.save_dialect();
         self.start_save(tab, path, dialect);
     }
@@ -707,15 +717,33 @@ impl App {
         if sheet.is_saving() || !is_delimiter(delimiter) {
             return;
         }
-        let current = sheet.path().to_owned();
         let dialect = Dialect {
             delimiter,
             encoding: encoding.encoding(),
             has_header: sheet.document.dialect().has_header,
         };
-        let Some(path) = pick_save_file(&self.window, &self.strings, &current) else {
-            return;
-        };
+        if let Some(path) = self.pick_target(tab) {
+            self.start_save(tab, path, dialect);
+        }
+    }
+
+    /// Asks where to save tab `tab`'s file: none when the user cancels, or
+    /// picks a file another tab holds, which the status bar says.
+    fn pick_target(&mut self, tab: u64) -> Option<PathBuf> {
+        // Any tab: closing saves those behind too.
+        let sheet = self
+            .tabs
+            .iter()
+            .find(|other| other.id() == tab)?
+            .content
+            .as_ref()?;
+        // A new file is proposed under its name, in the chooser's own
+        // folder (FR-65).
+        let current = sheet.path().map_or_else(
+            || PathBuf::from(format!("{}.csv", sheet.name(&self.strings))),
+            Path::to_owned,
+        );
+        let path = pick_save_file(&self.window, &self.strings, &current)?;
         let path = std::path::absolute(&path).unwrap_or(path);
         let elsewhere = self.tabs.iter().any(|other| {
             other.id() != tab
@@ -729,9 +757,9 @@ impl App {
                 .strings
                 .fill("save.open_elsewhere", &[("file", &file_name(&path))]);
             self.call("failed", &message);
-            return;
+            return None;
         }
-        self.start_save(tab, path, dialect);
+        Some(path)
     }
 
     /// Starts writing tab `tab`'s file to `path` as `dialect` says, and says
@@ -841,7 +869,21 @@ impl App {
             ..FileOptions::default()
         };
         let saved = self.reread(path.to_owned(), dialect, options);
-        let original = self.reread(old.path().to_owned(), old.document.dialect(), old.options());
+        let Some(own) = old.path().map(Path::to_owned) else {
+            // A new file becomes the file it was saved as, in its own tab
+            // (FR-65).
+            let read = self.reread(path.to_owned(), dialect, options);
+            self.put_back(tab, old, read);
+            self.remember_recent(path);
+            self.show();
+            self.script(&format!(
+                "window.csview.saved({tab}, {})",
+                json!(file_name(path))
+            ));
+            self.go_on_closing(tab);
+            return;
+        };
+        let original = self.reread(own, old.document.dialect(), old.options());
         self.put_back(tab, old, original);
         match saved {
             Ok(sheet) => {
@@ -902,7 +944,7 @@ impl App {
             .filter(|tab| tabs.contains(&tab.id()))
             .filter_map(|tab| tab.content.as_ref())
             .filter(|sheet| sheet.is_modified())
-            .map(Sheet::name)
+            .map(|sheet| sheet.name(&self.strings))
             .collect();
         if names.is_empty() {
             return false;
@@ -926,7 +968,7 @@ impl App {
             CloseChoice::Cancel => {}
             CloseChoice::Discard => self.finish_close(closing),
             CloseChoice::Save => {
-                let modified: Vec<(u64, PathBuf, Dialect, bool)> = self
+                let modified: Vec<(u64, Option<PathBuf>, Dialect, bool)> = self
                     .tabs
                     .iter()
                     .filter(|tab| closing.tabs.contains(&tab.id()))
@@ -935,7 +977,7 @@ impl App {
                         sheet.is_modified().then(|| {
                             (
                                 tab.id(),
-                                sheet.path().to_owned(),
+                                sheet.path().map(Path::to_owned),
                                 sheet.save_dialect(),
                                 sheet.is_saving(),
                             )
@@ -945,7 +987,16 @@ impl App {
                 closing.waiting = modified.iter().map(|(id, ..)| *id).collect();
                 self.closing = Some(closing);
                 for (tab, path, dialect, saving) in modified {
-                    if !saving && !self.start_save(tab, path, dialect) {
+                    if saving {
+                        continue;
+                    }
+                    // A new file asks only where, and is written in UTF-8
+                    // with commas (FR-65); cancelling stops the closing.
+                    let Some(path) = path.or_else(|| self.pick_target(tab)) else {
+                        self.closing = None;
+                        return;
+                    };
+                    if !self.start_save(tab, path, dialect) {
                         return;
                     }
                 }
@@ -1004,10 +1055,12 @@ impl App {
         };
         sheet.zoom = sheet.zoom.changed(change);
         let zoom = sheet.zoom;
-        let path = sheet.path().to_owned();
-        let mut state = self.state.load();
-        state.recent = recent::zoomed(&state.recent, &path, zoom);
-        self.state.save(&state).ok();
+        // A new file has no place in the recent files to keep it (FR-65).
+        if let Some(path) = sheet.path().map(Path::to_owned) {
+            let mut state = self.state.load();
+            state.recent = recent::zoomed(&state.recent, &path, zoom);
+            self.state.save(&state).ok();
+        }
         self.script(&format!("window.csview.zoom({tab}, {})", zoom.percent()));
     }
 
@@ -1053,6 +1106,18 @@ impl App {
     /// A new, empty tab, shown.
     fn new_tab(&mut self) {
         self.tabs.add(None);
+        self.show();
+    }
+
+    /// A new file, not on disk, shown (FR-65): in a new tab, or in the
+    /// empty tab shown when `here`.
+    fn new_file(&mut self, here: bool) {
+        let sheet = Sheet::untitled(sheet::next_untitled(&self.tabs));
+        if here && self.tabs.active().content.is_none() {
+            self.tabs.active_mut().content = Some(sheet);
+        } else {
+            self.tabs.add(Some(sheet));
+        }
         self.show();
     }
 
@@ -1102,9 +1167,12 @@ impl App {
         let id = tab.id();
         let shown = match &tab.content {
             Some(sheet) => json!({
-                "id": id, "file": true, "view": sheet.view, "zoom": sheet.zoom.percent(),
+                "id": id, "file": true, "untitled": sheet.path().is_none(),
+                "view": sheet.view, "zoom": sheet.zoom.percent(),
             }),
-            None => json!({ "id": id, "file": false, "view": null, "zoom": 100 }),
+            None => {
+                json!({ "id": id, "file": false, "untitled": false, "view": null, "zoom": 100 })
+            }
         };
         self.script(&format!("window.csview.show({shown})"));
         if let Some(sheet) = &mut self.tabs.active_mut().content {
@@ -1117,7 +1185,7 @@ impl App {
 
     /// Draws the tab strip.
     fn draw_strip(&self) {
-        let strip = sheet::strip(&self.tabs);
+        let strip = sheet::strip(&self.tabs, &self.strings);
         let active = self.tabs.active_index();
         self.script(&format!("window.csview.tabs({strip}, {active})"));
     }
@@ -1761,7 +1829,10 @@ fn pick_save_file(window: &Window, strings: &Strings, current: &Path) -> Option<
         .build();
     dialog.set_transient_for(Some(window.gtk_window()));
     dialog.set_do_overwrite_confirmation(true);
-    if let Some(folder) = current.parent() {
+    if let Some(folder) = current
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    {
         dialog.set_current_folder(folder);
     }
     dialog.set_current_name(&file_name(current));

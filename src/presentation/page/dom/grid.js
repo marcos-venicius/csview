@@ -609,6 +609,9 @@ export class Grid {
   reveal(cell) {
     this.top = ensureVisible(this.top, cell.row, this.visible());
     const body = $("body");
+    // As wide as the columns are now, which may be more than when last
+    // drawn (columns just inserted): it could not scroll that far.
+    $("sizer").style.width = `${this.offsets.at(-1)}px`;
     body.scrollLeft = ensureColumnVisible(
       this.offsets,
       cell.column,

@@ -222,3 +222,28 @@ export function canHide(columns, first, count) {
 export function hiddenColumns(columns) {
   return columns.flatMap((column, index) => (column.hidden ? [index] : []));
 }
+
+/**
+ * The title to open for typing once `count` columns are inserted beside
+ * the `count` from `first` (FR-38): the first one inserted, left of them
+ * or, `right`, after them. `columns` is how many the file had.
+ * @returns {{tab: number, column: number, columns: number}}
+ */
+export function titleAfterInsert(tab, first, count, right, columns) {
+  return { tab, column: right ? first + count : first, columns: columns + count };
+}
+
+/**
+ * The column whose title opens for typing now that tab `tab` shows `doc`,
+ * as `pending` waits for: once its columns are there, in a file with a
+ * header. -1 while not yet, or not at all.
+ * @param {{tab: number, column: number, columns: number} | null} pending
+ * @param {number} tab
+ * @param {{header: boolean, columns: object[]}} doc
+ */
+export function titleDue(pending, tab, doc) {
+  if (pending === null || pending.tab !== tab || !doc.header) {
+    return -1;
+  }
+  return doc.columns.length >= pending.columns ? pending.column : -1;
+}

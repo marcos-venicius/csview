@@ -77,6 +77,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on(Context::Find, "find_step", &["Enter", "Shift+Enter"]),
     shortcut("undo", &["Ctrl+Z"]),
     shortcut("redo", &["Ctrl+Shift+Z", "Ctrl+Y"]),
+    shortcut("new_file", &["Ctrl+N"]),
     shortcut("open", &["Ctrl+O"]),
     shortcut("save", &["Ctrl+S"]),
     shortcut("save_as", &["Ctrl+Shift+S"]),

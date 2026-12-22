@@ -3,7 +3,7 @@
 // be decided without the DOM lives in ../lib/, where it is tested.
 
 import { cellMenu } from "../lib/cellmenu.js";
-import { canHide, titleMenu, wholeColumns } from "../lib/columns.js";
+import { canHide, titleAfterInsert, titleDue, titleMenu, wholeColumns } from "../lib/columns.js";
 import { fileSize, numberFormat } from "../lib/format.js";
 import { translator } from "../lib/i18n.js";
 import { keyOf, matches, tooltip } from "../lib/keys.js";
@@ -109,6 +109,31 @@ function renameTitle(column) {
   }
 }
 grid.renameTitle = renameTitle;
+
+/** The title to open for typing once the columns just asked for are there. */
+let pendingTitle = null;
+/** Whether the next tab shown is the new file the user just asked for. */
+let newFileAsked = false;
+
+/** Opens the title of `column` for typing, scrolled on screen first. */
+function openTitle(column) {
+  grid.activate({ row: grid.active.row, column });
+  // Once the header is drawn with the column in it, which scrolling to it
+  // may take a few frames to do.
+  const tab = shown;
+  let frames = 30;
+  const tryOpen = () => {
+    if (tab !== shown) {
+      return;
+    }
+    if (document.querySelector(`#header-inner [data-column="${column}"]`)) {
+      renameTitle(column);
+    } else if (--frames > 0) {
+      requestAnimationFrame(tryOpen);
+    }
+  };
+  requestAnimationFrame(tryOpen);
+}
 menu.rename = renameTitle;
 grid.contextMenu = (x, y) => {
   const selected = grid.selected();
@@ -127,6 +152,11 @@ grid.contextMenu = (x, y) => {
 function changeColumns(type, first, count, more = {}) {
   if (grid.doc) {
     editor.commit(null, false);
+    // The first column inserted has its title typed at once (FR-38).
+    if (type === "insert-columns" && grid.doc.header) {
+      const { length } = grid.doc.columns;
+      pendingTitle = titleAfterInsert(shown, first, count, Boolean(more.right), length);
+    }
     send({ type, tab: shown, first, count, ...more });
   }
 }
@@ -236,13 +266,17 @@ function undo(redo) {
   }
 }
 
+/** Whether the tab shown holds a new file, not saved yet (FR-65). */
+let untitled = false;
+
 /** Saves the file shown over itself or, `as`, asks how to save it elsewhere. */
 function save(as) {
   if (!grid.doc) {
     return;
   }
   editor.commit(null, false);
-  if (as) {
+  // A new file has nowhere to be saved over: it is saved as (FR-65).
+  if (as || untitled) {
     saveAs.ask(shown, grid.doc);
   } else {
     send({ type: "save", tab: shown });
@@ -311,8 +345,13 @@ const actions = {
       send({ type: "filter", tab: shown, filters: [] });
     }
   },
+  // Ctrl+N opens it in a new tab; the start screen's button in its own.
+  new_file: (button) => {
+    newFileAsked = true;
+    send({ type: "new-file", here: Boolean(button?.closest("#start")) });
+  },
   file_options: () => {
-    if (grid.doc) {
+    if (grid.doc && !untitled) {
       menu.hide();
       fileOptions.openFor(shown, strip.list[strip.active]?.name ?? "", grid.doc.options);
     }
@@ -409,7 +448,7 @@ function kbd(text) {
 document.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-action]");
   if (button && !button.disabled) {
-    actions[button.dataset.action]?.();
+    actions[button.dataset.action]?.(button);
   }
 });
 
@@ -454,8 +493,8 @@ window.csview = {
     strip.draw(list, active);
   },
   /**
-   * Show a tab: `{ id, file, view, zoom }`. A tab with a file has its description
-   * follow; one without shows the start screen.
+   * Show a tab: `{ id, file, untitled, view, zoom }`. A tab with a file has its
+   * description follow; one without shows the start screen.
    */
   show(tab) {
     menu.hide();
@@ -466,6 +505,10 @@ window.csview = {
     // The search was in the tab left: it stops there.
     findBar.hide();
     shown = tab.id;
+    untitled = tab.untitled;
+    // A new file's one column has its title typed at once (FR-65).
+    pendingTitle = newFileAsked && untitled ? { tab: tab.id, column: 0, columns: 1 } : null;
+    newFileAsked = false;
     grid.reset(tab.id, tab.view);
     grid.setZoom(tab.zoom);
     if (tab.file) {
@@ -479,13 +522,14 @@ window.csview = {
     if (tab === shown) {
       grid.setDocument(doc);
       document.getElementById("clear-filters").disabled = doc.filters.length === 0;
-      document.getElementById("file-options-button").disabled = false;
+      document.getElementById("file-options-button").disabled = untitled;
       document.getElementById("find-button").disabled = false;
       document.getElementById("undo-button").disabled = !doc.edits.undo;
       document.getElementById("redo-button").disabled = !doc.edits.redo;
       const lock = doc.edits.lock;
       diskBar.draw(doc.edits.disk, doc.edits.modified);
-      document.getElementById("save-button").disabled = !doc.edits.modified || lock !== "open";
+      document.getElementById("save-button").disabled =
+        (!doc.edits.modified && !untitled) || lock !== "open";
       document.getElementById("cell-content").readOnly = lock !== "open";
       const status = document.getElementById("status-lock");
       if (lock === "readonly") {
@@ -495,6 +539,11 @@ window.csview = {
       }
       sortBar.draw(tab, doc);
       findBar.update(tab, doc);
+      const column = titleDue(pendingTitle, tab, doc);
+      if (column >= 0) {
+        pendingTitle = null;
+        openTitle(column);
+      }
     }
   },
   /** Tab `tab`'s grid is drawn at `percent` from now on. */

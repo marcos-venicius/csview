@@ -58,6 +58,13 @@ pub enum Message {
     },
     /// A new, empty tab, shown.
     NewTab,
+    /// A new file, not on disk (FR-65): in the empty tab shown when
+    /// `here`, otherwise in a new tab.
+    NewFile {
+        /// Whether it goes in the empty tab shown.
+        #[serde(default)]
+        here: bool,
+    },
     /// Show the tab at this place in the strip.
     SelectTab {
         /// Its place.
@@ -502,6 +509,14 @@ mod tests {
             })
         );
         assert_eq!(decode(r#"{"type":"new-tab"}"#), Some(Message::NewTab));
+        assert_eq!(
+            decode(r#"{"type":"new-file"}"#),
+            Some(Message::NewFile { here: false })
+        );
+        assert_eq!(
+            decode(r#"{"type":"new-file","here":true}"#),
+            Some(Message::NewFile { here: true })
+        );
         assert_eq!(
             decode(r#"{"type":"select-tab","index":2}"#),
             Some(Message::SelectTab { index: 2 })

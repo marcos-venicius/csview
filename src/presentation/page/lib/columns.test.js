@@ -15,6 +15,8 @@ import {
   resizedColumns,
   shownNear,
   TITLE_MENU,
+  titleAfterInsert,
+  titleDue,
   titleMenu,
   wholeColumns,
   widthsOf,
@@ -229,4 +231,21 @@ test("columns can be hidden while another stays shown", () => {
   assert.equal(canHide(columns, 0, 2), true, "c stays");
   assert.equal(canHide(columns, 2, 2), true, "b stays");
   assert.equal(canHide([column("a")], 0, 1), false, "the only column");
+});
+
+test("inserting opens the title of the first column inserted", () => {
+  assert.deepEqual(titleAfterInsert(7, 2, 3, false, 5), { tab: 7, column: 2, columns: 8 });
+  assert.deepEqual(titleAfterInsert(7, 2, 3, true, 5), { tab: 7, column: 5, columns: 8 });
+  assert.deepEqual(titleAfterInsert(1, 0, 1, true, 1), { tab: 1, column: 1, columns: 2 });
+});
+
+test("the title opens once the columns are there, in a file with a header", () => {
+  const pending = { tab: 7, column: 5, columns: 8 };
+  const columns = (count) => Array.from({ length: count }, () => ({}));
+  assert.equal(titleDue(pending, 7, { header: true, columns: columns(8) }), 5);
+  assert.equal(titleDue(pending, 7, { header: true, columns: columns(9) }), 5);
+  assert.equal(titleDue(pending, 7, { header: true, columns: columns(7) }), -1, "not yet");
+  assert.equal(titleDue(pending, 3, { header: true, columns: columns(8) }), -1, "another tab");
+  assert.equal(titleDue(pending, 7, { header: false, columns: columns(8) }), -1, "no header");
+  assert.equal(titleDue(null, 7, { header: true, columns: columns(8) }), -1, "none waits");
 });

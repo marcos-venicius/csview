@@ -153,6 +153,19 @@ impl Document {
         })
     }
 
+    /// A new file, not on disk (FR-65): a header of one column with an
+    /// empty title and no rows, in UTF-8 with commas.
+    #[must_use]
+    pub fn blank() -> Self {
+        let overrides = Overrides {
+            delimiter: Some(b','),
+            encoding: Some(crate::domain::dialect::Encoding::Utf8 { bom: false }),
+            has_header: Some(true),
+        };
+        Self::open(Arc::new(b"\"\"\n".to_vec()), &overrides)
+            .unwrap_or_else(|OpenError::Binary| unreachable!("an empty title is text"))
+    }
+
     /// The dialect the file is read with.
     #[must_use]
     pub fn dialect(&self) -> Dialect {
@@ -415,6 +428,24 @@ mod tests {
             assert!(Instant::now() < deadline, "indexing did not finish");
             thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn a_blank_file_has_one_untitled_column_and_no_rows() {
+        let document = Document::blank();
+        let progress = wait(&document);
+        assert_eq!(document.header(), Some(&[String::new()][..]));
+        assert_eq!(progress.rows, 0);
+        assert_eq!(progress.columns, 1);
+        assert_eq!(
+            document.dialect(),
+            Dialect {
+                delimiter: b',',
+                encoding: Encoding::Utf8 { bom: false },
+                has_header: true,
+            }
+        );
+        assert_eq!(document.rows(0, 10), Some(Vec::new()));
     }
 
     fn row(cells: &[&str]) -> Vec<String> {

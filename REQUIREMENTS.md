@@ -241,6 +241,8 @@ permission (FR-47).
     many empty columns as are selected; duplicate puts a copy of each selected column,
     with its edits and its title, right after the last one. Delete asks no confirmation;
     undo brings the columns back, with their edits.
+  - In a file with a header, inserting columns opens the title of the first one inserted
+    for typing at once, as renaming does (FR-35).
   - With whole columns selected, `Ctrl+Alt+=` inserts columns to the left and
     `Ctrl+Alt+-` deletes them, as the shortcut table says; otherwise they act on rows.
   - A column added has an empty title. Filters, sort and chosen column types follow
@@ -326,11 +328,18 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 
 - **FR-48** **Manual save** (`Ctrl+S`) and **Save as** (`Ctrl+Shift+S`). **There is no
   auto-save.**
-- **FR-65** **New file.** `Ctrl+N`, an item in the menu and the start screen's "New file"
-  button open a new tab, "Untitled", holding a CSV with a header of one column with an
-  empty title and no rows, ready for every edit an open file allows. Nothing is written
-  to disk until it is saved: the first `Ctrl+S` opens Save as, writing UTF-8 with commas
-  by default. Closing it unsaved asks, as for any tab with changes (FR-12).
+- **FR-65** **New file.** `Ctrl+N` opens a new tab, always, even beside an empty one;
+  the start screen's "New file" button starts it in that empty tab, so the "+" of the
+  tab strip offers both opening a file and starting one. The tab holds a CSV with a
+  header of one column with an empty title and no rows, ready for every edit an open
+  file allows; that column's title opens for typing at once, as renaming does (FR-35). It is named "Untitled", and others open at the same time "Untitled 2",
+  "Untitled 3" and so on, each taking the lowest number no open one has. Nothing is
+  written to disk until it is saved: the first `Ctrl+S` works as Save as (FR-19), its
+  dialog proposing UTF-8 with commas, and once saved the same tab holds the saved file,
+  keeping where the user was, the zoom, the filters and the sort. Saving it from the
+  question asked on closing (FR-12) asks only where, writing UTF-8 with commas. Until
+  saved it has no file options to reopen with, nothing to reload and no zoom to
+  remember. Closing it unsaved asks, as for any tab with changes (FR-12).
 - **FR-49** Edits live in an in-memory layer on top of the original file, which is never
   touched before saving.
 - **FR-50** On save, the app writes to a temporary file in the same folder and then swaps

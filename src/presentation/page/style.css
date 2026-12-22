@@ -1711,6 +1711,25 @@ body[data-dragging] #grid::after {
   background: var(--panel);
 }
 
+/* Open a file or start one, side by side on the start screen (FR-03). */
+.start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.start-actions .secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
 /* How to read a file: the same form in the settings and in the file's own
    panel. */
 .file-options {

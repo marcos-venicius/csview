@@ -22,9 +22,12 @@ export class TitleEditor {
     field.id = "title-field";
     field.value = title;
     field.setAttribute("aria-label", this.t("rename.label", { column: title }));
-    field.style.left = `${box.left}px`;
+    // At least wide enough to type in, kept inside the window: a column
+    // just inserted at the right edge is narrow.
+    const width = Math.max(box.width, 120);
+    field.style.left = `${Math.max(0, Math.min(box.left, window.innerWidth - width))}px`;
     field.style.top = `${box.top}px`;
-    field.style.width = `${Math.max(box.width, 120)}px`;
+    field.style.width = `${width}px`;
     field.style.height = `${box.height}px`;
     document.body.append(field);
     this.field = { field, tab, column, title };

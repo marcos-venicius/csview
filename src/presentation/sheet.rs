@@ -11,6 +11,7 @@ use super::choices::{self, TypeChoice};
 use super::columnview::ColumnView;
 use super::filters::{self, FilterRequest, Problem};
 use super::finds::FindRequest;
+use super::i18n::Strings;
 use super::ipc::View;
 use super::sorts::{self, SortRequest};
 use super::view::{self, Description, Editing, Lock};
@@ -72,8 +73,12 @@ pub const AT_ONCE: usize = 10_000;
 #[derive(Debug)]
 pub struct Sheet {
     /// The file, as opened: absolute, with links resolved where they could
-    /// be, so that two ways of naming it find the same tab (FR-09).
-    path: PathBuf,
+    /// be, so that two ways of naming it find the same tab (FR-09). None
+    /// for a new file not saved yet (FR-65).
+    path: Option<PathBuf>,
+    /// A new file's number among those open: 1 is "Untitled", 2 "Untitled
+    /// 2" (FR-65). 0 for a file.
+    untitled: usize,
     /// The document read from it.
     pub document: Document,
     /// How the user chose to read it.
@@ -205,9 +210,25 @@ impl Sheet {
     /// `options`.
     #[must_use]
     pub fn new(path: PathBuf, document: Document, options: FileOptions) -> Self {
+        Self::made(Some(path), 0, document, options)
+    }
+
+    /// A new file, not on disk, numbered `number` among those open (FR-65).
+    #[must_use]
+    pub fn untitled(number: usize) -> Self {
+        Self::made(None, number, Document::blank(), FileOptions::default())
+    }
+
+    fn made(
+        path: Option<PathBuf>,
+        untitled: usize,
+        document: Document,
+        options: FileOptions,
+    ) -> Self {
         let editor = Editor::new(document.dialect().encoding);
         Self {
             path,
+            untitled,
             document,
             options,
             view: None,
@@ -244,19 +265,37 @@ impl Sheet {
         }
     }
 
-    /// The file it was read from.
+    /// The file it was read from; none for a new file not saved yet.
     #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 
-    /// What the tab and the window title call it: the file's name.
+    /// Its number among the new files open, while it is one (FR-65).
     #[must_use]
-    pub fn name(&self) -> String {
-        self.path.file_name().map_or_else(
-            || self.path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        )
+    pub const fn untitled_number(&self) -> Option<usize> {
+        if self.path.is_none() {
+            Some(self.untitled)
+        } else {
+            None
+        }
+    }
+
+    /// What the tab and the window title call it: the file's name, or
+    /// "Untitled" and its number for a new file (FR-65).
+    #[must_use]
+    pub fn name(&self, strings: &Strings) -> String {
+        match &self.path {
+            Some(path) => path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+            None if self.untitled <= 1 => strings.text("file.untitled").to_owned(),
+            None => strings.fill(
+                "file.untitled_numbered",
+                &[("number", &self.untitled.to_string())],
+            ),
+        }
     }
 
     /// How the user chose to read it.
@@ -268,7 +307,7 @@ impl Sheet {
     /// Whether this is the file at `path`, named as [`Sheet::path`] is.
     #[must_use]
     pub fn holds(&self, path: &Path) -> bool {
-        self.path == path
+        self.path.as_deref() == Some(path)
     }
 
     /// The file was read from disk as `stamp` says: its changes on disk are
@@ -1751,15 +1790,15 @@ impl Waiting {
 }
 
 /// The tab strip as the page draws it: each tab's id, and the name and path
-/// of its file, which an empty tab has none of.
+/// of its file, which an empty tab has none of, and a new file no path.
 #[must_use]
-pub fn strip(tabs: &Tabs<Sheet>) -> Value {
+pub fn strip(tabs: &Tabs<Sheet>, strings: &Strings) -> Value {
     tabs.iter()
         .map(|tab| match &tab.content {
             Some(sheet) => json!({
                 "id": tab.id(),
-                "name": sheet.name(),
-                "path": sheet.path().display().to_string(),
+                "name": sheet.name(strings),
+                "path": sheet.path().map(|path| path.display().to_string()),
                 "modified": sheet.is_modified(),
             }),
             None => json!({ "id": tab.id(), "name": null, "path": null, "modified": false }),
@@ -1771,9 +1810,23 @@ pub fn strip(tabs: &Tabs<Sheet>) -> Value {
 #[must_use]
 pub fn files(tabs: &Tabs<Sheet>) -> std::collections::BTreeSet<PathBuf> {
     tabs.iter()
-        .filter_map(|tab| tab.content.as_ref())
-        .map(|sheet| sheet.path().to_owned())
+        .filter_map(|tab| tab.content.as_ref()?.path())
+        .map(Path::to_owned)
         .collect()
+}
+
+/// The number for a new file opened now: the lowest no new file open has
+/// (FR-65).
+#[must_use]
+pub fn next_untitled(tabs: &Tabs<Sheet>) -> usize {
+    let taken: std::collections::BTreeSet<usize> = tabs
+        .iter()
+        .filter_map(|tab| tab.content.as_ref()?.untitled_number())
+        .collect();
+    // Of one more number than are taken, one is free.
+    (1..=taken.len() + 1)
+        .find(|number| !taken.contains(number))
+        .unwrap_or(1)
 }
 
 /// The file at `path` is now on disk as `now` says (none when there is
@@ -1811,14 +1864,59 @@ mod tests {
         }
     }
 
+    fn english() -> Strings {
+        Strings::new(Language::EnUs)
+    }
+
     #[test]
     fn names_and_paths() {
         let sheet = sheet("/data/sales.csv", b"id\n1\n");
-        assert_eq!(sheet.name(), "sales.csv");
-        assert_eq!(sheet.path(), Path::new("/data/sales.csv"));
+        assert_eq!(sheet.name(&english()), "sales.csv");
+        assert_eq!(sheet.path(), Some(Path::new("/data/sales.csv")));
+        assert_eq!(sheet.untitled_number(), None);
         assert!(sheet.holds(Path::new("/data/sales.csv")));
         assert!(!sheet.holds(Path::new("/data/other.csv")));
-        assert_eq!(self::sheet("/", b"id\n").name(), "/");
+        assert_eq!(self::sheet("/", b"id\n").name(&english()), "/");
+    }
+
+    #[test]
+    fn a_new_file_is_named_by_its_number_and_has_no_path() {
+        let first = Sheet::untitled(1);
+        assert_eq!(first.path(), None);
+        assert_eq!(first.untitled_number(), Some(1));
+        assert_eq!(first.name(&english()), "Untitled");
+        assert_eq!(first.name(&Strings::new(Language::PtBr)), "Sem título");
+        assert!(!first.holds(Path::new("")));
+        let third = Sheet::untitled(3);
+        assert_eq!(third.name(&english()), "Untitled 3");
+        assert_eq!(third.name(&Strings::new(Language::PtBr)), "Sem título 3");
+        assert_eq!(Sheet::untitled(2).name(&english()), "Untitled 2");
+    }
+
+    #[test]
+    fn a_new_file_holds_one_untitled_column_ready_to_edit() {
+        let mut sheet = Sheet::untitled(1);
+        indexed(&sheet);
+        assert!(!sheet.is_modified());
+        assert_eq!(sheet.lock(), Lock::Open);
+        assert_eq!(sheet.document.header(), Some(&[String::new()][..]));
+        assert_eq!(sheet.progress().rows, 0);
+        assert_eq!(sheet.insert_rows(&whole(0, 0), true), Outcome::Done);
+        assert!(sheet.is_modified());
+    }
+
+    #[test]
+    fn a_new_file_takes_the_lowest_number_free() {
+        let mut tabs: Tabs<Sheet> = Tabs::new();
+        assert_eq!(next_untitled(&tabs), 1, "none open");
+        tabs.active_mut().content = Some(sheet("/data/a.csv", b"id\n"));
+        assert_eq!(next_untitled(&tabs), 1, "a file is no new file");
+        tabs.add(Some(Sheet::untitled(1)));
+        tabs.add(Some(Sheet::untitled(3)));
+        tabs.add(None);
+        assert_eq!(next_untitled(&tabs), 2);
+        tabs.add(Some(Sheet::untitled(2)));
+        assert_eq!(next_untitled(&tabs), 4);
     }
 
     #[test]
@@ -2661,18 +2759,20 @@ mod tests {
         let mut tabs = Tabs::new();
         tabs.active_mut().content = Some(sheet("/data/a.csv", b"id\n1\n"));
         tabs.add(None);
+        tabs.add(Some(Sheet::untitled(2)));
         assert_eq!(
-            strip(&tabs),
+            strip(&tabs, &english()),
             json!([
                 { "id": 1, "name": "a.csv", "path": "/data/a.csv", "modified": false },
                 { "id": 2, "name": null, "path": null, "modified": false },
+                { "id": 3, "name": "Untitled 2", "path": null, "modified": false },
             ])
         );
         tabs.select(0);
         let first = tabs.active_mut().content.as_mut().unwrap();
         indexed(first);
         first.write(0, 0, "2", None).unwrap();
-        assert_eq!(strip(&tabs)[0]["modified"], true);
+        assert_eq!(strip(&tabs, &english())[0]["modified"], true);
     }
 
     /// Every cell of every row the sheet shows.
@@ -2755,6 +2855,7 @@ mod tests {
         tabs.add(Some(sheet("/data/a.csv", b"id\n1\n")));
         tabs.add(None);
         tabs.add(Some(sheet("/data/b.csv", b"id\n1\n")));
+        tabs.add(Some(Sheet::untitled(1)));
         assert_eq!(
             files(&tabs),
             [PathBuf::from("/data/a.csv"), PathBuf::from("/data/b.csv")].into()
@@ -2770,7 +2871,11 @@ mod tests {
             .filter_map(|tab| tab.content.as_ref())
             .map(|sheet| sheet.watch.shown().name())
             .collect();
-        assert_eq!(told, [None, Some("changed")]);
+        assert_eq!(
+            told,
+            [None, Some("changed"), None],
+            "a new file has no file"
+        );
     }
 
     #[test]
