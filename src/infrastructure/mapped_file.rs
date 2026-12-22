@@ -26,14 +26,16 @@ impl MappedFile {
     ///
     /// When the file cannot be opened or mapped, or is not a regular file.
     pub fn open(path: &Path) -> io::Result<Self> {
-        let file = File::open(path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() {
+        // Asked before opening: Windows will not open a folder as a file,
+        // and would only say that access is denied.
+        if !fs::metadata(path)?.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("{} is not a regular file", path.display()),
             ));
         }
+        let file = File::open(path)?;
+        let metadata = file.metadata()?;
         let stamp = stamp_of(&metadata);
         if metadata.len() == 0 {
             return Ok(Self { map: None, stamp });
@@ -143,7 +145,11 @@ mod tests {
         fs::rename(&other.0, &path.0)?;
         let now = stamp(&path.0).expect("a file");
         assert_eq!(now.len, 5);
-        assert_ne!(now.id, file.stamp().id);
+        // Only Linux gives a file an identity; Windows goes by the length
+        // and the time.
+        if cfg!(unix) {
+            assert_ne!(now.id, file.stamp().id);
+        }
         fs::write(&path.0, b"")?;
         assert_eq!(MappedFile::open(&path.0)?.stamp(), stamp(&path.0).unwrap());
         assert_eq!(stamp(&path.0).map(|stamp| stamp.len), Some(0));

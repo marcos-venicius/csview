@@ -49,7 +49,12 @@ impl AtomicFile {
             temporary,
             file: Some(BufWriter::new(file)),
         };
-        if let Ok(existing) = fs::metadata(path) {
+        // Only where permissions are modes: on Windows they are a read-only
+        // flag alone, which would only keep the temporary file from being
+        // removed, and a read-only file cannot be replaced there anyway.
+        if cfg!(unix)
+            && let Ok(existing) = fs::metadata(path)
+        {
             fs::set_permissions(&made.temporary, existing.permissions())?;
         }
         Ok(made)
@@ -224,8 +229,11 @@ mod tests {
         Ok(())
     }
 
+    /// On Linux the folder decides whether a file can be replaced, and the
+    /// new one keeps the old one's permissions; Windows refuses to replace
+    /// a read-only file, and the save leaves everything as it was.
     #[test]
-    fn keeps_a_read_only_file_read_only() -> io::Result<()> {
+    fn a_read_only_file_stays_read_only() -> io::Result<()> {
         let folder = TempPath::new();
         let path = folder.0.join("data.csv");
         fs::create_dir_all(&folder.0)?;
@@ -233,9 +241,16 @@ mod tests {
         let mut permissions = fs::metadata(&path)?.permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&path, permissions)?;
-        write_atomically(&path, b"new")?;
-        assert_eq!(fs::read(&path)?, b"new");
+        let saved = write_atomically(&path, b"new");
+        if cfg!(unix) {
+            saved?;
+            assert_eq!(fs::read(&path)?, b"new");
+        } else {
+            assert!(saved.is_err());
+            assert_eq!(fs::read(&path)?, b"old");
+        }
         assert!(fs::metadata(&path)?.permissions().readonly());
+        assert_eq!(names_in(&folder.0)?, ["data.csv"]);
         Ok(())
     }
 
