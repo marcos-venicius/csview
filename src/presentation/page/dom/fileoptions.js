@@ -4,6 +4,7 @@
 // ../lib/fileoptions.js.
 
 import { formOf, optionsOf } from "../lib/fileoptions.js";
+import { dropdowns } from "./dropdown.js";
 import { Modal } from "./modal.js";
 
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,7 @@ export class OptionsForm {
   constructor(container, changed) {
     this.element = $("file-options-form").content.firstElementChild.cloneNode(true);
     container.append(this.element);
+    dropdowns(this.element);
     this.element.addEventListener("change", () => {
       this.showOther();
       changed(this.options());

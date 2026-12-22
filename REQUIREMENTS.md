@@ -378,7 +378,12 @@ M7b, what changes only the view (FR-40, FR-41, FR-42).
 - **FR-66** **Dropdowns in the app's style.** Every list to choose from (the file options,
   the column menu's type, format and condition, Save as's delimiter and encoding, and any
   added later) is csview's own control, drawn with the app's theme, never the system's
-  native select. How it is used from the keyboard is settled when it is built.
+  native select. From the keyboard it works as a select does: closed, ↑ and ↓ change
+  the value, Enter, Space or Alt+↓ open the list, and a typed letter jumps to the next
+  option that starts with it; open, ↑ and ↓ move, Home and End go to the ends, Enter
+  chooses, Esc closes with nothing changed, and Tab chooses and moves on. Every control
+  of the app (buttons, fields, menus, lists, dialogs) shares one look, set out as a
+  design system before it is applied.
 - **FR-67** **No system context menu.** A right click opens only csview's own menus: on
   cells, row numbers and column titles in the grid (FR-36, FR-38) and on tabs.
   Everywhere else, text fields included, it opens nothing; cut, copy and paste in a

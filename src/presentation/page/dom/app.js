@@ -15,6 +15,7 @@ import { ColumnMenu } from "./columnmenu.js";
 import { CopyConfirm } from "./copyconfirm.js";
 import { DiscardQuestion } from "./discard.js";
 import { DiskBar } from "./diskbar.js";
+import { dropdowns } from "./dropdown.js";
 import { FileOptionsPanel } from "./fileoptions.js";
 import { FindBar } from "./findbar.js";
 import { GoToRow } from "./gotorow.js";
@@ -40,6 +41,10 @@ const t = (key, values) => current(key, values);
 function send(message) {
   window.ipc.postMessage(JSON.stringify(message));
 }
+
+// Every list to choose from is csview's own (FR-66); the file options
+// forms, made later from their template, do the same for theirs.
+dropdowns(document.body);
 
 const language = () => document.documentElement.lang;
 const grid = new Grid(t, numberFormat(language()), sumFormat(language()), send);

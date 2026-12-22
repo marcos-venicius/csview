@@ -64,11 +64,11 @@ M7b,Resize columns; double-click fits the content,FR-40,done,7a7cf53
 M7b,Freeze the first row and the first column,FR-41,done,7a7cf53
 M7b,Hide and unhide columns,FR-42,done,7a7cf53
 M7b,No system context menu: a right click opens only csview's own menus,FR-67,done,7a7cf53
-M8,"Dropdowns of the app's own, in its style, replacing every native select",FR-66,to do,
+M8,"Dropdowns of the app's own, in its style, replacing every native select",FR-66,done,
 M9,"New file: Ctrl+N, menu and start screen; Untitled tab, Save as on first save","FR-03, FR-65",to do,
 M10,"Project website, like mark's: features, examples and screenshots of the app",FR-70,doing,2611d74
 M10,"Images that react to the mouse (tilt, distortion) and content that appears as the page scrolls",FR-71,done,2611d74
 M10,"The app's themes and languages, to choose on the site",FR-72,done,2611d74
-M10,"SEO and sharing: description, structured data, robots.txt, sitemap; the top window as the Open Graph image",FR-74,done,
+M10,"SEO and sharing: description, structured data, robots.txt, sitemap; the top window as the Open Graph image",FR-74,done,2d46503
 M11,"install.sh, .desktop file, MIME association and PNG icons","NFR-04, NFR-04a",to do,
 M12,Detailed README that presents the project and makes the case for it,FR-73,to do,
