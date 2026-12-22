@@ -165,6 +165,16 @@ count as done.
 GUI changes are also checked in the real session, on Wayland (COSMIC), not under
 `GDK_BACKEND=x11`.
 
+## Changelog and releases
+
+Every change a user would notice gets a line under `## Unreleased` in `CHANGELOG.md`, in
+the same commit, written for the user, not about the code. A release is made only when
+the user asks for it, as `REQUIREMENTS.md` (NFR-13) describes: the heading becomes
+`## X.Y.Z — YYYY-MM-DD`, the version is set in `Cargo.toml` and in the website's hero
+(`tests/site.rs` checks they agree), the commit is `chore(release): X.Y.Z`, and the tag
+is `vX.Y.Z`, annotated. Pushing the tag publishes the release (`.github/workflows/`):
+ask before pushing it, as before any push.
+
 ## Progress
 
 `progress.csv`, at the root of the repository, lists everything done and everything left

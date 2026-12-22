@@ -1,0 +1,111 @@
+# Publishes a release (NFR-13) when a version tag, v1.2.3, is pushed: the
+# Linux binary, the Windows binary and the Windows installer, built and
+# checked, then attached to a GitHub release marked as the latest, with
+# that version's section of CHANGELOG.md as its notes.
+name: release
+
+on:
+  push:
+    # Final versions only: a prerelease such as v1.2.0-rc.1 is never
+    # published as the latest by accident.
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+# A release is never cut short halfway through publishing.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    # Built on the oldest Ubuntu the runners offer, so that the binary runs
+    # on the desktops that have WebKitGTK 4.1, newer ones included.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libdbus-1-dev pkg-config
+
+      - name: Build
+        run: |
+          cargo build --release --locked
+          cp target/release/csview csview-linux-x64
+
+      # The tag names the release and the binary names itself: the two
+      # agree, or a release called v1.2.0 hands out a program that says
+      # it is 1.1.0.
+      - name: Check the version against the tag
+        run: |
+          version=$(./csview-linux-x64 --version)
+          echo "${version}"
+          if [ "${version}" != "csview ${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::the tag is ${GITHUB_REF_NAME} but the binary says ${version}"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: csview-linux-x64
+          path: csview-linux-x64
+          retention-days: 1
+
+  windows:
+    uses: ./.github/workflows/windows.yml
+
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      # The notes are this version's section of CHANGELOG.md, from its
+      # `## X.Y.Z` heading to the next `## `. A tag with no section is
+      # refused: a release nobody wrote down cannot be told from the one
+      # before it.
+      - name: Take the notes from the changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v version="${version}" '
+            /^## / { if (inside) exit; if ($2 == version) { inside = 1; next } }
+            inside { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section for ${version}"
+            exit 1
+          fi
+          cat notes.md
+
+      # --latest, because the site links to /releases/latest/download/...
+      # A run started again for the same tag replaces the files.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files="artifacts/csview-linux-x64 artifacts/csview-windows-x64.exe artifacts/csview-setup-x64.exe"
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            # shellcheck disable=SC2086 # the list of files, split on purpose
+            gh release upload "${GITHUB_REF_NAME}" ${files} --clobber
+          else
+            # shellcheck disable=SC2086
+            gh release create "${GITHUB_REF_NAME}" ${files} \
+              --verify-tag \
+              --latest \
+              --title "csview ${GITHUB_REF_NAME#v}" \
+              --notes-file notes.md
+          fi

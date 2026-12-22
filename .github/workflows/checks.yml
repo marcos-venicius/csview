@@ -1,0 +1,59 @@
+# Runs the repository's checks (NFR-11, NFR-13) on Linux for every pull
+# request and push to main: scripts/check.sh without the mutation runs,
+# which stay a local step before each commit, scoped to its change.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# One run per branch: a newer push makes the older run pointless.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    # Ubuntu 26.04, the release whose shfmt and shellcheck the repository
+    # pins (CLAUDE.md, "Formatting and linting").
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # The webview's development files, to build; the shell tools, at the
+      # pinned versions; desktop-file-validate, for the installer's tests.
+      - name: Install the system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libdbus-1-dev pkg-config \
+            shfmt shellcheck desktop-file-utils
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Install the JS tools
+        run: npm ci
+
+      - name: Cache the build
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: linux-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: linux-cargo-
+
+      # rust-toolchain.toml pins the compiler; rustup installs it on first use.
+      - name: Check
+        run: scripts/check.sh --no-mutants

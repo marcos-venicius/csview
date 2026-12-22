@@ -71,8 +71,9 @@ Both the application and the binary are called **`csview`**.
   GitHub Actions:
   - On every push to `main`, the repository's checks (NFR-11) run on Linux, as
     `scripts/check.sh --no-mutants` (mutation testing, scoped to a change, stays a local
-    step before committing), and the Windows build and its checks run on Windows. Both
-    run on every pull request too. A change that only touches Markdown files at the
+    step before committing), on Ubuntu 26.04, whose `shfmt` and `shellcheck` the
+    repository pins, and the Windows build and its checks run on Windows. Both run on
+    every pull request too. A change that only touches Markdown files at the
     root, `LICENSE`, `.gitignore` or the website (`docs/`) does not run the Windows
     build.
   - Versions follow Semantic Versioning, written in `Cargo.toml`. Changes are recorded in
@@ -83,7 +84,8 @@ Both the application and the binary are called **`csview`**.
   - Pushing the tag publishes the release on GitHub, marked as the latest: the pipeline
     refuses a tag that disagrees with the version the binary reports or that has no
     section in `CHANGELOG.md`, takes that section as the release notes, and attaches the
-    Linux binary (`csview-linux-x64`), the Windows binary (`csview-windows-x64.exe`) and
+    Linux binary (`csview-linux-x64`, built on Ubuntu 24.04 so that it runs there and on
+    newer systems with WebKitGTK 4.1), the Windows binary (`csview-windows-x64.exe`) and
     the Windows installer (`csview-setup-x64.exe`).
 
 ## 2. Command line
